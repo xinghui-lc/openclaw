@@ -28,14 +28,14 @@ overrides:
   protobufjs: 7.5.5
   uuid: 14.0.0
 
-packageExtensionsChecksum: sha256-n+P/SQo4Pf+dHYpYn1Y6wL4cJEVoVzZ835N0OEp4TM8=
+packageExtensionsChecksum: 3811f68155837cf0accb2d98d55e636e
 
 patchedDependencies:
   '@agentclientprotocol/claude-agent-acp@0.31.0':
-    hash: e8b472d71289ac8de9813c57d79abac524889ca96f279f6f3ad08043434f6615
+    hash: 7jwyj5rpmtzemmakdgm2gficna
     path: patches/@agentclientprotocol__claude-agent-acp@0.31.0.patch
   '@whiskeysockets/baileys@7.0.0-rc.9':
-    hash: 23ec8efe1484afa57c51b96955ba331d1467521a8e676a18c2690da7e70a6201
+    hash: n7zznycuntbb6kfi7cmf7ehrxy
     path: patches/@whiskeysockets__baileys@7.0.0-rc.9.patch
 
 importers:
@@ -222,7 +222,7 @@ importers:
     dependencies:
       '@agentclientprotocol/claude-agent-acp':
         specifier: 0.31.0
-        version: 0.31.0(patch_hash=e8b472d71289ac8de9813c57d79abac524889ca96f279f6f3ad08043434f6615)
+        version: 0.31.0(patch_hash=7jwyj5rpmtzemmakdgm2gficna)
       '@zed-industries/codex-acp':
         specifier: 0.12.0
         version: 0.12.0
@@ -1463,7 +1463,7 @@ importers:
     dependencies:
       '@whiskeysockets/baileys':
         specifier: 7.0.0-rc.9
-        version: 7.0.0-rc.9(patch_hash=23ec8efe1484afa57c51b96955ba331d1467521a8e676a18c2690da7e70a6201)(audio-decode@2.2.3)(jimp@1.6.1)(sharp@0.34.5)
+        version: 7.0.0-rc.9(patch_hash=n7zznycuntbb6kfi7cmf7ehrxy)(audio-decode@2.2.3)(jimp@1.6.1)(sharp@0.34.5)
       https-proxy-agent:
         specifier: ^9.0.0
         version: 9.0.0
@@ -7710,7 +7710,7 @@ packages:
 
 snapshots:
 
-  '@agentclientprotocol/claude-agent-acp@0.31.0(patch_hash=e8b472d71289ac8de9813c57d79abac524889ca96f279f6f3ad08043434f6615)':
+  '@agentclientprotocol/claude-agent-acp@0.31.0(patch_hash=7jwyj5rpmtzemmakdgm2gficna)':
     dependencies:
       '@agentclientprotocol/sdk': 0.20.0(zod@4.3.6)
       '@anthropic-ai/claude-agent-sdk': 0.2.119(zod@4.3.6)
@@ -11174,7 +11174,7 @@ snapshots:
       '@wasm-audio-decoders/common': 9.0.7
     optional: true
 
-  '@whiskeysockets/baileys@7.0.0-rc.9(patch_hash=23ec8efe1484afa57c51b96955ba331d1467521a8e676a18c2690da7e70a6201)(audio-decode@2.2.3)(jimp@1.6.1)(sharp@0.34.5)':
+  '@whiskeysockets/baileys@7.0.0-rc.9(patch_hash=n7zznycuntbb6kfi7cmf7ehrxy)(audio-decode@2.2.3)(jimp@1.6.1)(sharp@0.34.5)':
     dependencies:
       '@cacheable/node-cache': 1.7.6
       '@hapi/boom': 9.1.4

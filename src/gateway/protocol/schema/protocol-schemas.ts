@@ -138,6 +138,16 @@ import {
   LogsTailResultSchema,
 } from "./logs-chat.js";
 import {
+  MediaCallAudioFrameParamsSchema,
+  MediaCallControlParamsSchema,
+  MediaCallOkResultSchema,
+  MediaCallServerEventSchema,
+  MediaCallStartParamsSchema,
+  MediaCallStartResultSchema,
+  MediaCallStopParamsSchema,
+  MediaCallVideoFrameParamsSchema,
+} from "./media-call.js";
+import {
   NodeDescribeParamsSchema,
   NodeEventParamsSchema,
   NodeEventResultSchema,
@@ -311,6 +321,14 @@ export const ProtocolSchemas = {
   TalkRealtimeRelayStopParams: TalkRealtimeRelayStopParamsSchema,
   TalkRealtimeRelayToolResultParams: TalkRealtimeRelayToolResultParamsSchema,
   TalkRealtimeRelayOkResult: TalkRealtimeRelayOkResultSchema,
+  MediaCallStartParams: MediaCallStartParamsSchema,
+  MediaCallStartResult: MediaCallStartResultSchema,
+  MediaCallAudioFrameParams: MediaCallAudioFrameParamsSchema,
+  MediaCallVideoFrameParams: MediaCallVideoFrameParamsSchema,
+  MediaCallControlParams: MediaCallControlParamsSchema,
+  MediaCallStopParams: MediaCallStopParamsSchema,
+  MediaCallOkResult: MediaCallOkResultSchema,
+  MediaCallServerEvent: MediaCallServerEventSchema,
   TalkSpeakParams: TalkSpeakParamsSchema,
   TalkSpeakResult: TalkSpeakResultSchema,
   ChannelsStatusParams: ChannelsStatusParamsSchema,

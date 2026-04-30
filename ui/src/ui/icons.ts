@@ -348,6 +348,19 @@ export const icons = {
       <line x1="16" x2="22" y1="9" y2="15" />
     </svg>
   `,
+  video: html`
+    <svg viewBox="0 0 24 24">
+      <path d="m22 8-6 4 6 4V8Z" />
+      <rect width="14" height="12" x="2" y="6" rx="2" ry="2" />
+    </svg>
+  `,
+  videoOff: html`
+    <svg viewBox="0 0 24 24">
+      <path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5-3v9" />
+      <path d="m2 2 20 20" />
+      <path d="M16 16H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h.34" />
+    </svg>
+  `,
   bookmark: html`
     <svg viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" /></svg>
   `,

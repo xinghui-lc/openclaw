@@ -52,6 +52,22 @@ import {
   TalkConfigParamsSchema,
   type TalkConfigResult,
   TalkConfigResultSchema,
+  type MediaCallAudioFrameParams,
+  MediaCallAudioFrameParamsSchema,
+  type MediaCallControlParams,
+  MediaCallControlParamsSchema,
+  type MediaCallOkResult,
+  MediaCallOkResultSchema,
+  type MediaCallServerEvent,
+  MediaCallServerEventSchema,
+  type MediaCallStartParams,
+  MediaCallStartParamsSchema,
+  type MediaCallStartResult,
+  MediaCallStartResultSchema,
+  type MediaCallStopParams,
+  MediaCallStopParamsSchema,
+  type MediaCallVideoFrameParams,
+  MediaCallVideoFrameParamsSchema,
   type TalkRealtimeRelayAudioParams,
   TalkRealtimeRelayAudioParamsSchema,
   type TalkRealtimeRelayMarkParams,
@@ -503,6 +519,27 @@ export const validateTalkRealtimeRelayToolResultParams =
   ajv.compile<TalkRealtimeRelayToolResultParams>(TalkRealtimeRelayToolResultParamsSchema);
 export const validateTalkSpeakParams = ajv.compile<TalkSpeakParams>(TalkSpeakParamsSchema);
 export const validateTalkSpeakResult = ajv.compile<TalkSpeakResult>(TalkSpeakResultSchema);
+export const validateMediaCallStartParams = ajv.compile<MediaCallStartParams>(
+  MediaCallStartParamsSchema,
+);
+export const validateMediaCallStartResult = ajv.compile<MediaCallStartResult>(
+  MediaCallStartResultSchema,
+);
+export const validateMediaCallAudioFrameParams = ajv.compile<MediaCallAudioFrameParams>(
+  MediaCallAudioFrameParamsSchema,
+);
+export const validateMediaCallVideoFrameParams = ajv.compile<MediaCallVideoFrameParams>(
+  MediaCallVideoFrameParamsSchema,
+);
+export const validateMediaCallControlParams = ajv.compile<MediaCallControlParams>(
+  MediaCallControlParamsSchema,
+);
+export const validateMediaCallStopParams =
+  ajv.compile<MediaCallStopParams>(MediaCallStopParamsSchema);
+export const validateMediaCallOkResult = ajv.compile<MediaCallOkResult>(MediaCallOkResultSchema);
+export const validateMediaCallServerEvent = ajv.compile<MediaCallServerEvent>(
+  MediaCallServerEventSchema,
+);
 export const validateChannelsStatusParams = ajv.compile<ChannelsStatusParams>(
   ChannelsStatusParamsSchema,
 );
@@ -710,6 +747,14 @@ export {
   TalkRealtimeRelayStopParamsSchema,
   TalkRealtimeRelayToolResultParamsSchema,
   TalkRealtimeRelayOkResultSchema,
+  MediaCallStartParamsSchema,
+  MediaCallStartResultSchema,
+  MediaCallAudioFrameParamsSchema,
+  MediaCallVideoFrameParamsSchema,
+  MediaCallControlParamsSchema,
+  MediaCallStopParamsSchema,
+  MediaCallOkResultSchema,
+  MediaCallServerEventSchema,
   TalkSpeakParamsSchema,
   TalkSpeakResultSchema,
   ChannelsStatusParamsSchema,
@@ -822,6 +867,14 @@ export type {
   TalkRealtimeRelayStopParams,
   TalkRealtimeRelayToolResultParams,
   TalkRealtimeRelayOkResult,
+  MediaCallStartParams,
+  MediaCallStartResult,
+  MediaCallAudioFrameParams,
+  MediaCallVideoFrameParams,
+  MediaCallControlParams,
+  MediaCallStopParams,
+  MediaCallOkResult,
+  MediaCallServerEvent,
   TalkSpeakParams,
   TalkSpeakResult,
   TalkModeParams,

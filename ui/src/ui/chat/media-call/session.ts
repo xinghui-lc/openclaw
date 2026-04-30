@@ -1,0 +1,303 @@
+import type { GatewayBrowserClient, GatewayEventFrame } from "../../gateway.ts";
+import { AudioPlayer } from "./audio-player.ts";
+import { CaptureManager } from "./capture-manager.ts";
+import type {
+  MediaCallCallbacks,
+  MediaCallServerEvent,
+  MediaCallStartResult,
+  MediaCallStatus,
+} from "./types.ts";
+
+const RELAY_EVENT_TOPIC = "media.call.event";
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer();
+  return bytesToBase64(new Uint8Array(buf));
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  // Chunked to avoid call-stack blowups on large audio chunks.
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(bytes.length, i + chunkSize));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+export class MediaCallSession {
+  private capture: CaptureManager | null = null;
+  private player: AudioPlayer | null = null;
+  private callSessionId: string | null = null;
+  private unsubscribe: (() => void) | null = null;
+  private status: MediaCallStatus = "idle";
+  private closed = false;
+  private audioSeq = 0;
+  private videoSeq = 0;
+  private muteDuringPlayback = true;
+
+  constructor(
+    private readonly client: GatewayBrowserClient,
+    private readonly sessionKey: string,
+    private readonly callbacks: MediaCallCallbacks = {},
+  ) {}
+
+  async start(): Promise<void> {
+    this.closed = false;
+    this.setStatus("connecting");
+    let result: MediaCallStartResult;
+    try {
+      result = await this.client.request<MediaCallStartResult>("media.call.start", {
+        sessionKey: this.sessionKey,
+        audio: true,
+        video: true,
+      });
+    } catch (err) {
+      this.setStatus("error", err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+    if (this.closed) {
+      // race: stop() before the server replied. Bail out cleanly.
+      void this.client
+        .request("media.call.stop", { callSessionId: result.callSessionId })
+        .catch(() => {});
+      return;
+    }
+    this.callSessionId = result.callSessionId;
+    this.unsubscribe = this.client.addEventListener((evt: GatewayEventFrame) => {
+      if (evt.event !== RELAY_EVENT_TOPIC) {
+        return;
+      }
+      this.handleServerEvent(evt.payload as MediaCallServerEvent);
+    });
+
+    this.player = new AudioPlayer({
+      onPlayStart: () => {
+        if (this.muteDuringPlayback) {
+          this.capture?.setMuted(true);
+        }
+      },
+      onPlayEnd: () => {
+        if (this.muteDuringPlayback && this.capture && !this.capture.isMuted()) {
+          // Already unmuted by user; nothing to do.
+          return;
+        }
+        this.capture?.setMuted(false);
+      },
+    });
+
+    const capture = new CaptureManager({
+      audioChunkMs: result.audio.chunkIntervalMs,
+      videoIntervalMs: result.video.frameIntervalMs,
+      width: result.video.width,
+      height: result.video.height,
+    });
+    this.capture = capture;
+
+    try {
+      await capture.start({
+        onStream: (stream) => this.callbacks.onLocalStream?.(stream),
+        onAudioChunk: (blob) => {
+          if (!this.callSessionId || this.closed) {
+            return;
+          }
+          void this.sendAudioChunk(blob);
+        },
+        onVideoFrame: (blob) => {
+          if (!this.callSessionId || this.closed) {
+            return;
+          }
+          void this.sendVideoFrame(blob);
+        },
+        onError: (err) => {
+          this.setStatus("error", err.message);
+        },
+      });
+    } catch (err) {
+      this.setStatus("error", err instanceof Error ? err.message : String(err));
+      this.cleanupLocalResources();
+      void this.client
+        .request("media.call.stop", { callSessionId: this.callSessionId })
+        .catch(() => {});
+      throw err;
+    }
+  }
+
+  stop(): void {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    const callSessionId = this.callSessionId;
+    this.cleanupLocalResources();
+    this.callSessionId = null;
+    this.setStatus("idle");
+    if (callSessionId) {
+      void this.client.request("media.call.stop", { callSessionId }).catch(() => {});
+    }
+  }
+
+  endTurn(): void {
+    if (!this.callSessionId || this.closed) {
+      return;
+    }
+    void this.client
+      .request("media.call.control", {
+        callSessionId: this.callSessionId,
+        type: "turn.end",
+      })
+      .catch(() => {});
+  }
+
+  setMuted(muted: boolean): void {
+    this.capture?.setMuted(muted);
+    if (!this.callSessionId) {
+      return;
+    }
+    void this.client
+      .request("media.call.control", {
+        callSessionId: this.callSessionId,
+        type: muted ? "audio.mute" : "audio.unmute",
+      })
+      .catch(() => {});
+  }
+
+  setVideoOff(off: boolean): void {
+    this.capture?.setVideoOff(off);
+    if (!this.callSessionId) {
+      return;
+    }
+    void this.client
+      .request("media.call.control", {
+        callSessionId: this.callSessionId,
+        type: off ? "video.off" : "video.on",
+      })
+      .catch(() => {});
+  }
+
+  private cleanupLocalResources(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    this.capture?.stop();
+    this.capture = null;
+    this.player?.close();
+    this.player = null;
+    this.callbacks.onLocalStream?.(null);
+  }
+
+  private async sendAudioChunk(blob: Blob): Promise<void> {
+    const callSessionId = this.callSessionId;
+    if (!callSessionId) {
+      return;
+    }
+    const audioBase64 = await blobToBase64(blob);
+    if (!audioBase64) {
+      return;
+    }
+    try {
+      await this.client.request("media.call.audio", {
+        callSessionId,
+        audioBase64,
+        seq: this.audioSeq,
+        timestamp: Date.now(),
+      });
+      this.audioSeq += 1;
+    } catch (err) {
+      void err; // network blip; the next chunk will retry
+    }
+  }
+
+  private async sendVideoFrame(blob: Blob): Promise<void> {
+    const callSessionId = this.callSessionId;
+    if (!callSessionId) {
+      return;
+    }
+    const jpegBase64 = await blobToBase64(blob);
+    if (!jpegBase64) {
+      return;
+    }
+    try {
+      await this.client.request("media.call.video", {
+        callSessionId,
+        jpegBase64,
+        seq: this.videoSeq,
+        timestamp: Date.now(),
+      });
+      this.videoSeq += 1;
+    } catch (err) {
+      void err;
+    }
+  }
+
+  private handleServerEvent(event: MediaCallServerEvent): void {
+    if (!this.callSessionId || event.callSessionId !== this.callSessionId) {
+      return;
+    }
+    switch (event.type) {
+      case "ready":
+        this.setStatus("live");
+        return;
+      case "transcript.partial":
+        if (event.text) {
+          this.callbacks.onTranscript?.({ role: "user", text: event.text, final: false });
+        }
+        return;
+      case "transcript.final":
+        if (event.text) {
+          this.callbacks.onTranscript?.({ role: "user", text: event.text, final: true });
+        }
+        return;
+      case "agent.text":
+        if (event.delta) {
+          this.callbacks.onTranscript?.({
+            role: "assistant",
+            text: event.delta,
+            final: Boolean(event.done),
+          });
+        }
+        if (event.done) {
+          this.setStatus("live");
+        }
+        return;
+      case "agent.done":
+        this.setStatus("live");
+        return;
+      case "audio":
+        if (event.audioBase64 && this.player) {
+          void this.player.enqueue(base64ToBytes(event.audioBase64), event.mimeType);
+        }
+        return;
+      case "session.error":
+        this.setStatus("error", event.message);
+        return;
+      case "session.close":
+        if (!this.closed) {
+          this.cleanupLocalResources();
+          this.callSessionId = null;
+          this.setStatus(event.reason === "error" ? "error" : "idle", event.reason);
+        }
+        return;
+      default:
+        return;
+    }
+  }
+
+  private setStatus(status: MediaCallStatus, detail?: string): void {
+    this.status = status;
+    this.callbacks.onStatus?.(status, detail);
+  }
+
+  getStatus(): MediaCallStatus {
+    return this.status;
+  }
+}

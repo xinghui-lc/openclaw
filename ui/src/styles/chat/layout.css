@@ -650,6 +650,24 @@
   color: var(--text);
 }
 
+.agent-chat__media-call {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 6px;
+}
+
+.agent-chat__media-call-preview {
+  width: 96px;
+  height: 64px;
+  border-radius: var(--radius-md);
+  background: #000;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+}
+
 .agent-chat__input-divider {
   width: 1px;
   height: 16px;

@@ -983,12 +983,30 @@ export async function augmentModelCatalogWithProviderPlugins(params: {
   context: ProviderAugmentModelCatalogContext;
 }) {
   const supplemental = [] as ProviderAugmentModelCatalogContext["entries"];
+  const traceTiming = process.env.OPENCLAW_DEBUG_INGRESS_TIMING === "1";
+  const startedAt = traceTiming ? Date.now() : 0;
   for (const plugin of resolveProviderPluginsForCatalogHooks(params)) {
+    const t0 = traceTiming ? Date.now() : 0;
     const next = await plugin.augmentModelCatalog?.(params.context);
+    if (traceTiming) {
+      const elapsed = Date.now() - t0;
+      if (elapsed > 50) {
+        // eslint-disable-next-line no-console
+        console.error(
+          `[model-catalog] augment plugin=${plugin.id} elapsedMs=${elapsed} entries=${next?.length ?? 0}`,
+        );
+      }
+    }
     if (!next || next.length === 0) {
       continue;
     }
     supplemental.push(...next);
+  }
+  if (traceTiming) {
+    // eslint-disable-next-line no-console
+    console.error(
+      `[model-catalog] augment total elapsedMs=${Date.now() - startedAt} supplemental=${supplemental.length}`,
+    );
   }
   return supplemental;
 }

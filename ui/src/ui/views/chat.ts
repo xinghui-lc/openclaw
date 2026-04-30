@@ -24,6 +24,7 @@ import {
   renderStreamingGroup,
 } from "../chat/grouped-render.ts";
 import type { ChatInputHistoryKeyInput, ChatInputHistoryKeyResult } from "../chat/input-history.ts";
+import type { MediaCallStatus } from "../chat/media-call/types.ts";
 import { PinnedMessages } from "../chat/pinned-messages.ts";
 import { getPinnedMessageSummary } from "../chat/pinned-summary.ts";
 import type { RealtimeTalkStatus } from "../chat/realtime-talk.ts";
@@ -75,6 +76,11 @@ export type ChatProps = {
   realtimeTalkStatus?: RealtimeTalkStatus;
   realtimeTalkDetail?: string | null;
   realtimeTalkTranscript?: string | null;
+  mediaCallActive?: boolean;
+  mediaCallStatus?: MediaCallStatus;
+  mediaCallDetail?: string | null;
+  mediaCallTranscript?: string | null;
+  mediaCallLocalStream?: MediaStream | null;
   connected: boolean;
   canSend: boolean;
   disabledReason: string | null;
@@ -108,6 +114,8 @@ export type ChatProps = {
   onSend: () => void;
   onCompact?: () => void | Promise<void>;
   onToggleRealtimeTalk?: () => void;
+  onToggleMediaCall?: () => void;
+  onEndMediaCallTurn?: () => void;
   onAbort?: () => void;
   onQueueRemove: (id: string) => void;
   onQueueSteer?: (id: string) => void;
@@ -1139,6 +1147,32 @@ export function renderChat(props: ChatProps) {
               </div>
             `
           : nothing}
+        ${props.mediaCallActive || props.mediaCallDetail || props.mediaCallTranscript
+          ? html`
+              <div class="agent-chat__media-call">
+                ${props.mediaCallLocalStream
+                  ? html`
+                      <video
+                        class="agent-chat__media-call-preview"
+                        autoplay
+                        playsinline
+                        muted
+                        .srcObject=${props.mediaCallLocalStream}
+                      ></video>
+                    `
+                  : nothing}
+                <div class="agent-chat__stt-interim agent-chat__talk-status">
+                  ${props.mediaCallDetail ??
+                  props.mediaCallTranscript ??
+                  (props.mediaCallStatus === "connecting"
+                    ? "Connecting video call..."
+                    : props.mediaCallStatus === "thinking"
+                      ? "OpenClaw is thinking..."
+                      : "Video call live — speak then End turn")}
+                </div>
+              </div>
+            `
+          : nothing}
 
         <textarea
           ${ref((el) => el && adjustTextareaHeight(el as HTMLTextAreaElement))}
@@ -1179,6 +1213,33 @@ export function renderChat(props: ChatProps) {
                   >
                     ${props.realtimeTalkActive ? icons.volume2 : icons.radio}
                   </button>
+                `
+              : nothing}
+            ${props.onToggleMediaCall
+              ? html`
+                  <button
+                    class="agent-chat__input-btn ${props.mediaCallActive
+                      ? "agent-chat__input-btn--talk"
+                      : ""}"
+                    @click=${props.onToggleMediaCall}
+                    title=${props.mediaCallActive ? "End video call" : "Start video call"}
+                    aria-label=${props.mediaCallActive ? "End video call" : "Start video call"}
+                    ?disabled=${!props.connected}
+                  >
+                    ${props.mediaCallActive ? icons.videoOff : icons.video}
+                  </button>
+                  ${props.mediaCallActive && props.onEndMediaCallTurn
+                    ? html`
+                        <button
+                          class="agent-chat__input-btn"
+                          @click=${props.onEndMediaCallTurn}
+                          title="End turn"
+                          aria-label="End turn"
+                        >
+                          ${icons.send}
+                        </button>
+                      `
+                    : nothing}
                 `
               : nothing}
             ${tokens ? html`<span class="agent-chat__token-count">${tokens}</span>` : nothing}

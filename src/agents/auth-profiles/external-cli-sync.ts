@@ -86,6 +86,17 @@ export function isSafeToUseExternalCliCredential(
   return true;
 }
 
+// Operators on macOS without an Anthropic OAuth setup can opt out of the sync
+// keychain probe (`security find-generic-password`) that bootstraps the
+// claude-cli credential. The probe blocks the event loop while macOS waits on
+// a keychain unlock prompt, which can stall every gateway request that
+// touches auth-profile resolution. Set OPENCLAW_DISABLE_CLAUDE_CLI_BOOTSTRAP=1
+// to skip it entirely.
+const CLAUDE_CLI_BOOTSTRAP_DISABLED = (() => {
+  const raw = process.env.OPENCLAW_DISABLE_CLAUDE_CLI_BOOTSTRAP?.trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on";
+})();
+
 const EXTERNAL_CLI_SYNC_PROVIDERS: ExternalCliSyncProvider[] = [
   {
     profileId: OPENAI_CODEX_DEFAULT_PROFILE_ID,
@@ -97,7 +108,16 @@ const EXTERNAL_CLI_SYNC_PROVIDERS: ExternalCliSyncProvider[] = [
     profileId: CLAUDE_CLI_PROFILE_ID,
     provider: "claude-cli",
     readCredentials: () => {
-      const credential = readClaudeCliCredentialsCached({ ttlMs: EXTERNAL_CLI_SYNC_TTL_MS });
+      if (CLAUDE_CLI_BOOTSTRAP_DISABLED) {
+        return null;
+      }
+      const credential = readClaudeCliCredentialsCached({
+        ttlMs: EXTERNAL_CLI_SYNC_TTL_MS,
+        // Skip the keychain unlock probe; it can wedge the event loop on
+        // macOS when the keychain is locked or the prompt is dismissed.
+        // The plain credentials.json file path is still consulted.
+        allowKeychainPrompt: false,
+      });
       if (credential?.type !== "oauth") {
         return null;
       }

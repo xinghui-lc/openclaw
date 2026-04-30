@@ -61,6 +61,8 @@ import {
 import type { AppViewState } from "./app-view-state.ts";
 import { normalizeAssistantIdentity } from "./assistant-identity.ts";
 import { exportChatMarkdown } from "./chat/export.ts";
+import { MediaCallSession } from "./chat/media-call/session.ts";
+import type { MediaCallStatus } from "./chat/media-call/types.ts";
 import { RealtimeTalkSession, type RealtimeTalkStatus } from "./chat/realtime-talk.ts";
 import type { ChatSideResult } from "./chat/side-result.ts";
 import {
@@ -218,6 +220,12 @@ export class OpenClawApp extends LitElement {
   @state() realtimeTalkDetail: string | null = null;
   @state() realtimeTalkTranscript: string | null = null;
   private realtimeTalkSession: RealtimeTalkSession | null = null;
+  @state() mediaCallActive = false;
+  @state() mediaCallStatus: MediaCallStatus = "idle";
+  @state() mediaCallDetail: string | null = null;
+  @state() mediaCallTranscript: string | null = null;
+  @state() mediaCallLocalStream: MediaStream | null = null;
+  private mediaCallSession: MediaCallSession | null = null;
   @state() chatManualRefreshInFlight = false;
   @state() navDrawerOpen = false;
 
@@ -881,6 +889,60 @@ export class OpenClawApp extends LitElement {
       this.realtimeTalkDetail = error instanceof Error ? error.message : String(error);
       this.lastError = this.realtimeTalkDetail;
     }
+  }
+
+  async toggleMediaCall() {
+    if (this.mediaCallSession) {
+      this.mediaCallSession.stop();
+      this.mediaCallSession = null;
+      this.mediaCallActive = false;
+      this.mediaCallStatus = "idle";
+      this.mediaCallDetail = null;
+      this.mediaCallTranscript = null;
+      this.mediaCallLocalStream = null;
+      return;
+    }
+    if (!this.client || !this.connected) {
+      this.lastError = "Gateway not connected";
+      return;
+    }
+    this.mediaCallActive = true;
+    this.mediaCallStatus = "connecting";
+    this.mediaCallDetail = null;
+    this.mediaCallTranscript = null;
+    const session = new MediaCallSession(this.client, this.sessionKey, {
+      onStatus: (status, detail) => {
+        this.mediaCallStatus = status;
+        this.mediaCallDetail = detail ?? null;
+        if (status === "idle" || status === "error") {
+          this.mediaCallActive = status !== "idle";
+        }
+      },
+      onTranscript: (entry) => {
+        this.mediaCallTranscript = `${entry.role === "user" ? "You" : "OpenClaw"}: ${entry.text}`;
+      },
+      onLocalStream: (stream) => {
+        this.mediaCallLocalStream = stream;
+      },
+    });
+    this.mediaCallSession = session;
+    try {
+      await session.start();
+    } catch (error) {
+      session.stop();
+      if (this.mediaCallSession === session) {
+        this.mediaCallSession = null;
+      }
+      this.mediaCallActive = false;
+      this.mediaCallStatus = "error";
+      this.mediaCallDetail = error instanceof Error ? error.message : String(error);
+      this.mediaCallLocalStream = null;
+      this.lastError = this.mediaCallDetail;
+    }
+  }
+
+  endMediaCallTurn() {
+    this.mediaCallSession?.endTurn();
   }
 
   async steerQueuedChatMessage(id: string) {
