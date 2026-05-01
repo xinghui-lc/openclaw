@@ -7,6 +7,7 @@ import type {
   MediaCallStartResult,
   MediaCallStatus,
 } from "./types.ts";
+import { VoiceActivityDetector } from "./vad.ts";
 
 const RELAY_EVENT_TOPIC = "media.call.event";
 
@@ -38,6 +39,7 @@ function base64ToBytes(base64: string): Uint8Array {
 export class MediaCallSession {
   private capture: CaptureManager | null = null;
   private player: AudioPlayer | null = null;
+  private vad: VoiceActivityDetector | null = null;
   private callSessionId: string | null = null;
   private unsubscribe: (() => void) | null = null;
   private status: MediaCallStatus = "idle";
@@ -45,6 +47,7 @@ export class MediaCallSession {
   private audioSeq = 0;
   private videoSeq = 0;
   private muteDuringPlayback = true;
+  private turnPending = false;
 
   constructor(
     private readonly client: GatewayBrowserClient,
@@ -105,8 +108,8 @@ export class MediaCallSession {
     this.capture = capture;
 
     try {
-      await capture.start({
-        onStream: (stream) => this.callbacks.onLocalStream?.(stream),
+      const stream = await capture.start({
+        onStream: (s) => this.callbacks.onLocalStream?.(s),
         onAudioChunk: (blob) => {
           if (!this.callSessionId || this.closed) {
             return;
@@ -123,6 +126,7 @@ export class MediaCallSession {
           this.setStatus("error", err.message);
         },
       });
+      this.startVad(stream);
     } catch (err) {
       this.setStatus("error", err instanceof Error ? err.message : String(err));
       this.cleanupLocalResources();
@@ -151,6 +155,10 @@ export class MediaCallSession {
     if (!this.callSessionId || this.closed) {
       return;
     }
+    if (this.turnPending) {
+      return;
+    }
+    this.turnPending = true;
     void this.client
       .request("media.call.control", {
         callSessionId: this.callSessionId,
@@ -161,6 +169,7 @@ export class MediaCallSession {
 
   setMuted(muted: boolean): void {
     this.capture?.setMuted(muted);
+    this.vad?.setMuted(muted);
     if (!this.callSessionId) {
       return;
     }
@@ -170,6 +179,21 @@ export class MediaCallSession {
         type: muted ? "audio.mute" : "audio.unmute",
       })
       .catch(() => {});
+  }
+
+  private startVad(stream: MediaStream): void {
+    if (this.vad) {
+      return;
+    }
+    try {
+      this.vad = new VoiceActivityDetector(stream, {
+        onTurnEnd: () => this.endTurn(),
+      });
+      this.vad.start();
+    } catch {
+      // Web Audio not available; rely on manual turn-end via the call button.
+      this.vad = null;
+    }
   }
 
   setVideoOff(off: boolean): void {
@@ -188,11 +212,14 @@ export class MediaCallSession {
   private cleanupLocalResources(): void {
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.vad?.stop();
+    this.vad = null;
     this.capture?.stop();
     this.capture = null;
     this.player?.close();
     this.player = null;
     this.callbacks.onLocalStream?.(null);
+    this.turnPending = false;
   }
 
   private async sendAudioChunk(blob: Blob): Promise<void> {
@@ -270,6 +297,7 @@ export class MediaCallSession {
         }
         return;
       case "agent.done":
+        this.turnPending = false;
         this.setStatus("live");
         return;
       case "audio":
@@ -278,6 +306,7 @@ export class MediaCallSession {
         }
         return;
       case "session.error":
+        this.turnPending = false;
         this.setStatus("error", event.message);
         return;
       case "session.close":

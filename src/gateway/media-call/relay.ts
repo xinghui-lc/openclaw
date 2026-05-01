@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { createSubsystemLogger } from "../../logging/subsystem.js";
 import type { MediaCallServerEvent } from "../protocol/index.js";
 import type { GatewayRequestContext } from "../server-methods/shared-types.js";
+import { createAudioTurnBuffer, type AudioTurnBuffer } from "./audio-segmenter.js";
 import { createFrameSampler, type FrameSampler } from "./frame-sampler.js";
+import { transcribeWithTimeout, type SttProvider } from "./stt-adapter.js";
+import { resolveSttProvider } from "./stt-provider-factory.js";
 import {
   DEFAULT_AUDIO_CONTRACT,
   DEFAULT_VIDEO_CONTRACT,
@@ -9,6 +13,8 @@ import {
   type MediaCallVideoContract,
   type MediaTransport,
 } from "./types.js";
+
+const log = createSubsystemLogger("media-call");
 
 const RELAY_EVENT_TOPIC = "media.call.event";
 const SESSION_TTL_MS = 30 * 60 * 1000;
@@ -18,6 +24,8 @@ const MAX_VIDEO_BASE64_BYTES = 300 * 1024; // ≈ 200KB raw, base64 inflates ~33
 const MAX_SESSIONS_PER_CONN = 2;
 const MAX_SESSIONS_GLOBAL = 10;
 
+const STT_TIMEOUT_MS = 30_000;
+
 type CallSession = {
   id: string;
   connId: string;
@@ -26,6 +34,9 @@ type CallSession = {
   audio: MediaCallAudioContract;
   video: MediaCallVideoContract;
   sampler: FrameSampler;
+  audioTurn: AudioTurnBuffer;
+  sttProvider: SttProvider;
+  audioMuted: boolean;
   expiresAtMs: number;
   ttlTimer: ReturnType<typeof setTimeout>;
   idleTimer: ReturnType<typeof setTimeout>;
@@ -48,6 +59,7 @@ function teardown(session: CallSession, reason: "completed" | "error" | "timeout
   session.closed = true;
   clearTimeout(session.ttlTimer);
   clearTimeout(session.idleTimer);
+  session.audioTurn.reset();
   sessions.delete(session.id);
   emit(session, {
     callSessionId: session.id,
@@ -114,6 +126,9 @@ export function createMediaCallSession(
     audio,
     video,
     sampler: createFrameSampler({ maxFrameBytes: video.maxFrameBytes }),
+    audioTurn: createAudioTurnBuffer(),
+    sttProvider: testSttOverride ?? resolveSttProvider(),
+    audioMuted: false,
     expiresAtMs,
     closed: false,
     lastInputAtMs: Date.now(),
@@ -174,11 +189,19 @@ export function ingestAudio(params: {
   }
   const session = getSession(params.callSessionId, params.connId);
   bumpIdle(session);
-  // M1 stub: audio is accepted but not yet routed through a segmenter / STT.
-  // M2 wires AudioSegmenter + VAD + STT here. We keep the buffer reachable in
-  // a Phase-2 swap point by going through the AudioIngress interface in the
-  // followup commit.
-  void Buffer.from(params.audioBase64, "base64");
+  if (session.audioMuted) {
+    return;
+  }
+  const data = Buffer.from(params.audioBase64, "base64");
+  if (data.byteLength === 0) {
+    return;
+  }
+  session.audioTurn.feed({
+    data,
+    mimeType: session.audio.inputEncoding === "pcm16" ? "audio/pcm" : "audio/webm;codecs=opus",
+    ...(params.timestamp !== undefined ? { timestamp: params.timestamp } : {}),
+    ...(params.seq !== undefined ? { seq: params.seq } : {}),
+  });
 }
 
 export function ingestVideo(params: {
@@ -213,32 +236,104 @@ export function applyControl(params: {
   const session = getSession(params.callSessionId, params.connId);
   bumpIdle(session);
   if (params.type === "turn.end") {
-    // M1 stub: no STT / agent dispatch yet. Echo a synthetic transcript so
-    // the UI plumbing can be exercised end-to-end. M3 replaces this with the
-    // real AgentBridge.
-    const turnId = randomUUID();
+    void runTurnEnd(session);
+    return;
+  }
+  if (params.type === "audio.mute") {
+    session.audioMuted = true;
+    session.audioTurn.reset();
+    return;
+  }
+  if (params.type === "audio.unmute") {
+    session.audioMuted = false;
+    return;
+  }
+  if (params.type === "video.off") {
+    session.sampler.reset();
+  }
+}
+
+async function runTurnEnd(session: CallSession): Promise<void> {
+  const turnId = randomUUID();
+  const flushed = session.audioTurn.flush();
+
+  if (!flushed) {
+    // No audio buffered for this turn — surface a deterministic empty
+    // transcript so the UI can move past the recording state. M3 replaces
+    // the synthetic agent reply with the real AgentBridge dispatch.
     emit(session, {
       callSessionId: session.id,
       type: "transcript.final",
-      text: "(turn captured — STT pending)",
+      text: "",
       turnId,
     });
     emit(session, {
       callSessionId: session.id,
       type: "agent.text",
-      delta: "Media-call pipeline up; STT/VLM/TTS land in M2/M3.",
+      delta: "(no audio captured)",
       turnId,
       done: true,
     });
-    emit(session, {
-      callSessionId: session.id,
-      type: "agent.done",
-      turnId,
-    });
+    emit(session, { callSessionId: session.id, type: "agent.done", turnId });
+    return;
   }
-  if (params.type === "video.off") {
-    session.sampler.reset();
+
+  emit(session, {
+    callSessionId: session.id,
+    type: "transcript.partial",
+    text: "[recognizing…]",
+    turnId,
+  });
+
+  let transcriptText = "";
+  try {
+    const transcript = await transcribeWithTimeout(
+      session.sttProvider,
+      {
+        audio: flushed.data,
+        mimeType: flushed.mimeType,
+        durationMs: flushed.durationMs,
+      },
+      STT_TIMEOUT_MS,
+    );
+    transcriptText = transcript.text;
+  } catch (error) {
+    log.warn(
+      `stt failed callSession=${session.id} provider=${session.sttProvider.id} err=${String(error)}`,
+    );
+    if (!session.closed) {
+      emit(session, {
+        callSessionId: session.id,
+        type: "session.error",
+        code: "stt.failed",
+        message: error instanceof Error ? error.message : String(error),
+        retryable: true,
+      });
+    }
+    return;
   }
+
+  if (session.closed) {
+    return;
+  }
+
+  emit(session, {
+    callSessionId: session.id,
+    type: "transcript.final",
+    text: transcriptText,
+    turnId,
+  });
+
+  // M3 replaces this with the real AgentBridge dispatch (multimodal turn,
+  // streaming agent.text deltas, optional TTS audio egress).
+  emit(session, {
+    callSessionId: session.id,
+    type: "agent.text",
+    delta: transcriptText ? `(M2 stub) heard: ${transcriptText}` : "(M2 stub) empty transcript",
+    turnId,
+    done: true,
+  });
+  emit(session, { callSessionId: session.id, type: "agent.done", turnId });
 }
 
 export function stopMediaCallSession(params: { callSessionId: string; connId: string }): void {
@@ -255,6 +350,16 @@ export function clearMediaCallSessionsForTest(): void {
     clearTimeout(session.idleTimer);
   }
   sessions.clear();
+  testSttOverride = undefined;
+}
+
+let testSttOverride: SttProvider | undefined;
+
+// Lets gateway tests inject a deterministic STT provider for the next session
+// created via createMediaCallSession. Cleared automatically by
+// clearMediaCallSessionsForTest.
+export function __setSttProviderForTest(provider: SttProvider | undefined): void {
+  testSttOverride = provider;
 }
 
 export function _internalGetSessionMetricsForTest(
