@@ -20,12 +20,14 @@
 
 ## 1. 分支布局
 
-| 分支                  | 内容                                 | 状态                                       |
-| --------------------- | ------------------------------------ | ------------------------------------------ |
-| `main`                | 主干                                 | 上游同步                                   |
-| `feat/mediaExt`       | 历史工作分支（M1 提交在此）          | commit `8252513e11`                        |
-| `feat/mediaExt-step1` | **Step1 快照**（M1 骨架 + 诊断埋点） | 与 `feat/mediaExt` 同 commit，作为只读备份 |
-| `feat/mediaExt-step2` | **Step2 工作分支** ← 当前            | Step2 改动只提交到这里                     |
+| 分支                           | 内容                                                          | 状态                                       |
+| ------------------------------ | ------------------------------------------------------------- | ------------------------------------------ |
+| `main`                         | 主干                                                          | 上游同步                                   |
+| `feat/mediaExt`                | 历史工作分支（M1 提交在此）                                   | commit `8252513e11`                        |
+| `feat/mediaExt-step1`          | **Step1 快照**（M1 骨架 + 诊断埋点）                          | 与 `feat/mediaExt` 同 commit，作为只读备份 |
+| `feat/mediaExt-step2`          | Step2 阻塞修复（suppression O(N²) → O(1)）                    | 含 commit `d12d41d401`                     |
+| `feat/mediaExt-step2-snapshot` | Step2 只读快照                                                | 与 step2 同 commit                         |
+| `feat/mediaExt-step3`          | **Step3 工作分支** ← 当前（M2 音频路径，commit `b8e7cbff99`） | 当前正在做的内容写入这里                   |
 
 > 推进新阶段时（Step3 / Step4...）按同样模式再开 `feat/mediaExt-stepN`。每完成一阶段先快照、再开新分支。
 
@@ -33,13 +35,13 @@
 
 ## 2. 总体里程碑
 
-| 阶段                | 目标                                                                        | 状态                    |
-| ------------------- | --------------------------------------------------------------------------- | ----------------------- |
-| **M1** Skeleton     | 协议 schema、gateway relay、UI 模块脚手架、Phase-2 transport seam、视频按钮 | ✅ 已完成（Step1 提交） |
-| **Step2 阻塞修复**  | 修复 `models.list` 死循环，跑通 volcengine 基础 chat                        | ✅ 已完成（本阶段）     |
-| **M2** 音频路径     | segmenter + VAD + STT adapter                                               | ⏸ 下一步                |
-| **M3** Agent 多模态 | AgentBridge 多模态 turn 派发 + TTS 流式 + AudioPlayer                       | ⏸ 待办                  |
-| **M4** 韧性与可观测 | 错误恢复、会话生命周期、指标埋点；可顺手做 catalog cold-start 优化          | ⏸ 待办                  |
+| 阶段                | 目标                                                                        | 状态                                 |
+| ------------------- | --------------------------------------------------------------------------- | ------------------------------------ |
+| **M1** Skeleton     | 协议 schema、gateway relay、UI 模块脚手架、Phase-2 transport seam、视频按钮 | ✅ 已完成（Step1 提交）              |
+| **Step2 阻塞修复**  | 修复 `models.list` 死循环，跑通 volcengine 基础 chat                        | ✅ 已完成（本阶段）                  |
+| **M2** 音频路径     | segmenter + VAD + STT adapter                                               | ✅ 已完成（Step3 提交 `b8e7cbff99`） |
+| **M3** Agent 多模态 | AgentBridge 多模态 turn 派发 + TTS 流式 + AudioPlayer                       | ⏸ 下一步                             |
+| **M4** 韧性与可观测 | 错误恢复、会话生命周期、指标埋点；可顺手做 catalog cold-start 优化          | ⏸ 待办                               |
 
 ---
 
@@ -178,53 +180,97 @@ shouldSuppressBuiltInModel({ provider, id, config: cfg });
 
 ---
 
-## 5. 当前运行到的点
+## 5. Step3 已完成（M2 音频路径，commit `b8e7cbff99`）
 
-**Step2 修复已完工，进入用户手工验证窗口。**
+最终落点 vs §6 原计划的差异：**VAD 移到浏览器端**。webm-opus 在 gateway 解码会引入 native 依赖 + 额外 CPU；浏览器已经有现成的 PCM（Web Audio API）可以做能量阈值 VAD。这样 gateway 只需要做"听够了 = `turn.end` 信号到达"的事，无需任何音频解码。Phase-2 transport seam 仍然干净：未来 app 端送 PCM 时 gateway 可以补上服务端 VAD 而不破坏现有流程。
 
-- 当前活动分支：`feat/mediaExt-step2`
-- Gateway 已在跑（如果还活着）：PID `13869`，端口 18789。
-- 已完成 build：`dist/` 包含 Step2 所有改动。
-- 用户验证 URL（Incognito Chrome 打开，避开缓存的 `auth.mode=none`）：
+### 5.1 改动清单
+
+#### Gateway 侧（`src/gateway/media-call/`）
+
+- `audio-segmenter.ts` + `audio-segmenter.test.ts`（9 case）— `createAudioTurnBuffer({ maxBytes, maxDurationMs })`：每个 session 一个 per-turn 缓冲区，`feed(chunk)` 累加，`flush()` 拼接并清空，`reset()` 清空。超出 maxBytes 时按 FIFO 丢老 chunk；单 chunk > maxBytes 直接拒绝并清空避免半截；duration 超限自动重置。
+- `stt-adapter.ts` + `stt-adapter.test.ts`（8 case）— `SttProvider` 接口：
+  ```ts
+  interface SttProvider {
+    readonly id: string;
+    transcribe(req: {
+      audio: Buffer;
+      mimeType: string;
+      durationMs?: number;
+      languageHint?: string;
+      signal?: AbortSignal;
+    }): Promise<SttTranscript>;
+  }
   ```
-  http://127.0.0.1:18789/#token=ebcb97ebd05f0f1f89ab9ca466538bdb21b7009319e05a6b
-  ```
 
-**等待用户**：
+  - `createMockSttProvider()` — 返回 `[mock-stt audio=NKB mime=... duration=...]` 占位文本，方便 plumbing 测试。
+  - `createVolcengineSttProvider({ appId, accessToken, ... })` — 骨架，目前 `transcribe` 直接抛 actionable 错误。等到 credentials 来源确定后再补真实 REST 调用。
+  - `transcribeWithTimeout(provider, req, timeoutMs)` — 用 AbortController 实现的超时 wrapper。
+- `stt-provider-factory.ts` — 读 `OPENCLAW_MEDIA_CALL_STT_PROVIDER`：默认 `mock`，设为 `volcengine` 时尝试 volcengine（含未实现的预期错误）。
+- `relay.ts` — 重写：
+  - 每个 session 持有 `audioTurn: AudioTurnBuffer` 与 `sttProvider: SttProvider`（factory 解析，测试可用 `__setSttProviderForTest()` 注入）。
+  - `ingestAudio` 从 `void Buffer.from(...)` 改为 `audioTurn.feed(...)`，并尊重 `audioMuted` 标志。
+  - `applyControl({ type: "turn.end" })` 改为异步 `runTurnEnd(session)`：`flush` → 立即 emit `transcript.partial "[recognizing…]"` → `transcribeWithTimeout(sttProvider, ..., 30s)` → 成功 emit `transcript.final + agent.text(stub) + agent.done`；失败 emit `session.error code=stt.failed retryable=true`，**不**拆 session。
+  - `applyControl({ type: "audio.mute" | "audio.unmute" })` 真接住：mute 时清空 turn buffer + 拒收新 chunk；unmute 后恢复。
+  - `teardown` 时也 `audioTurn.reset()`。
+- `relay.test.ts`（4 case）— `__setSttProviderForTest` 注入测试 provider，覆盖 happy path / 空 turn / STT 抛错不拆 session / mute 丢弃。
 
-1. 打开上述 URL。
-2. 默认 model 下拉框选 `volcengine-plan/ark-code-latest`。
-3. 发文本消息确认有流式回复。
-4. （可选）点视频按钮跑一遍 M1 capture/preview/relay。
+#### Webchat UI 侧（`ui/src/ui/chat/media-call/`）
 
-确认通过后，进 **M2**。
+- `vad.ts` — `VoiceActivityDetector(stream, callbacks, options?)`：用 Web Audio `AudioContext + AnalyserNode + MediaStreamAudioSourceNode`，每 50ms 取 `getByteTimeDomainData` 计算 RMS，超过 `silenceThreshold=0.02` 算"voiced"；进入 `speaking` 态后连续 `silenceMs=800ms` 静默触发 `onTurnEnd`，硬上限 `maxTurnMs=12s` 兜底。`setMuted(true)` 整个 stop 释放 AudioContext。
+- `session.ts`：在 `start()` 拿到 stream 后 `startVad(stream)`；VAD 触发 `endTurn()` 走和 M1 视频按钮同一条路径；新增 `turnPending` 闸门防止重复触发；`agent.done` / `session.error` 重置 `turnPending`。
+
+### 5.2 测试结果
+
+| 文件                            | 通过        |
+| ------------------------------- | ----------- |
+| `frame-sampler.test.ts`         | 10 / 10     |
+| `audio-segmenter.test.ts`       | 9 / 9       |
+| `stt-adapter.test.ts`           | 8 / 8       |
+| `relay.test.ts`                 | 4 / 4       |
+| **media-call 共计**             | **31 / 31** |
+| 含 protocol 的更广 gateway lane | 91 / 91     |
+| `pnpm tsgo:core`                | ✅          |
+| `pnpm build`                    | ✅          |
+
+### 5.3 端到端预期
+
+webchat 进入通话后：
+
+1. 浏览器拿 mic → MediaRecorder 切 200ms chunk → 走 ws 推到 gateway → `ingestAudio` 进 `audioTurn`。
+2. 同一条 stream 喂给 `VoiceActivityDetector`：检到 voiced run + 800ms silence → 触发 `endTurn()` → ws 发 `media.call.control { type: "turn.end" }`。
+3. Gateway 调 mock STT（默认）→ emit `transcript.partial → final` + 占位 `agent.text` + `agent.done`。
+4. webchat `session.handleServerEvent` 把这些事件映射成 `onTranscript({ role, text, final })` 回调，`turnPending` 在 `agent.done` 复位，VAD 可以继续工作。
+
+> 默认走 mock STT，测试链路打通。后续把 volcengine provider 真接通需要：(a) volcengine ASR 端点 + appId/token 来源（建议复用 `~/.openclaw/agents/<agentId>/agent/auth-profiles.json` 里的 volcengine 凭据），(b) opus → wav 上传或直接走 stream API。这是 M3/M4 的事。
 
 ---
 
-## 6. 下一步（M2：音频路径）
+## 6. 下一步（M3：AgentBridge + TTS）
 
-**任务 #3**：segmenter + VAD + STT adapter。
+### 6.1 任务
 
-### 6.1 输入约束
+- **#5** AgentBridge：把 `transcript.final` 接进现有 chat agent 调度路径（取代 relay 里的 `(M2 stub) heard:` 占位）。需要：
+  - 找到 webchat 现在发文本走的 ingress（多半是 `chat.send` 之类的 ws method）。
+  - 抽一个 `MultimodalTurnInput { text: string; images?: Buffer[]; audio?: Buffer }` 喂到同一个 agent runner，但事件 sink 改成 `media.call.event` topic（不污染 chat history）。
+  - 也可以选择就把 turn 的文本插进同一个 chat session 的对话流，让 webchat 文本和语音 chat 共用 history。两种取舍要先和用户对齐。
+- **#6** TTS 流式 + AudioPlayer：
+  - 服务端：抽 `TtsProvider`（mock + volcengine 占位），把 agent.text delta 喂进去 → emit `audio` 事件（base64 webm-opus chunk）。
+  - 客户端：`AudioPlayer.enqueue` 已存在，主要是注意 mute-during-playback 逻辑。
+  - mock 实现可以直接用 SpeechSynthesis 或者干脆只发一个 silent webm，验证管道。
 
-- 音频源：webchat 已有 `MediaRecorder`（WebM/Opus），按 chunk 通过 `media.call.audio` ws 消息推到 gateway（schema 已在 M1 落地）。
-- 触发模型：1b 连续推流 + VAD turn-end，由 gateway 侧负责"听够了"判定。
+### 6.2 拟流程
 
-### 6.2 拟实现点
-
-1. **Gateway 侧 audio segmenter**（新文件 `src/gateway/media-call/audio-segmenter.ts`）：
-   - 把 chunk 流缓冲到 turn buffer。
-   - VAD（先用简单能量阈值，后续可换 webrtcvad / silero）：连续静默 N ms ⇒ flush turn。
-2. **STT adapter**（新文件 `src/gateway/media-call/stt-adapter.ts`）：
-   - 抽接口 `interface SttProvider { transcribe(buf: AudioBuffer, lang?: string): Promise<string> }`。
-   - 落地 `volcengine` 实现（调用 volcengine 语音转文本 REST，复用现有 `volcengine` provider plugin 的 token 管理）。
-3. **接到 relay 会话**：`src/gateway/media-call/relay.ts` 在 turn flush 时把转写文本送进 chat agent（任务 #5 / M3 的 AgentBridge）。
-4. **协议补丁**：`media.call.transcript` 服务端事件（webchat 显示用户/agent 文本）。
+1. snapshot `feat/mediaExt-step3` → 开 `feat/mediaExt-step4`。
+2. 先做 #5（AgentBridge）：把 stub 改成真 agent 派发。
+3. 跑 mock STT + 真 agent，看到 webchat 里语音 turn 触发 agent 流式回复。
+4. 再做 #6（TTS）：mock TTS 验证 audio 路径。
+5. 写到本文 §7（Step4 章）。
 
 ### 6.3 测试约束（参考 `src/agents/CLAUDE.md`）
 
 - 不要在测试里冷加载完整 plugin runtime；用纯函数 helper + DI。
-- VAD / segmenter 必须有独立单测。
+- AgentBridge 必须有独立 unit test，注入 mock chat-agent runner。
 - STT adapter 用 mock provider 跑契约测试，live 测试加 `OPENCLAW_LIVE_TEST=1` 守卫。
 
 ### 6.4 落地节奏建议
@@ -290,19 +336,19 @@ pnpm build                          # lazy boundary / dist 校验
 
 ## 8. 当前任务清单（与 TaskList 同步）
 
-| #   | 内容                                                          | 状态             |
-| --- | ------------------------------------------------------------- | ---------------- |
-| 1   | M1: Skeleton — gateway video-call relay + UI module scaffold  | ✅               |
-| 2   | M1: Protocol schemas for `media.call.*`                       | ✅               |
-| 4   | M2: Frame sampler — pHash dedupe + ring buffer                | ✅               |
-| 8   | M4: Phase-2 transport seam                                    | ✅               |
-| 9   | Diagnose `models.list` hang and unblock basic volcengine chat | ✅（Step2 修复） |
-| 10  | Verify volcengine chat round-trip in webchat（人工）          | 🟡 等待用户验证  |
-| 3   | M2: Audio path — segmenter + VAD + STT adapter                | ⏸                |
-| 5   | M3: AgentBridge — multimodal turn dispatch to chat agent      | ⏸                |
-| 6   | M3: TTS streaming + AudioPlayer                               | ⏸                |
-| 7   | M4: Resilience + observability（含 catalog cold-start 优化）  | ⏸                |
+| #   | 内容                                                          | 状态                          |
+| --- | ------------------------------------------------------------- | ----------------------------- |
+| 1   | M1: Skeleton — gateway video-call relay + UI module scaffold  | ✅                            |
+| 2   | M1: Protocol schemas for `media.call.*`                       | ✅                            |
+| 4   | M2: Frame sampler — pHash dedupe + ring buffer                | ✅                            |
+| 8   | M4: Phase-2 transport seam                                    | ✅                            |
+| 9   | Diagnose `models.list` hang and unblock basic volcengine chat | ✅（Step2 修复）              |
+| 10  | Verify volcengine chat round-trip in webchat（人工）          | 🟡 等待用户验证               |
+| 3   | M2: Audio path — segmenter + VAD + STT adapter                | ✅（Step3 提交 `b8e7cbff99`） |
+| 5   | M3: AgentBridge — multimodal turn dispatch to chat agent      | ⏸ 下一步                      |
+| 6   | M3: TTS streaming + AudioPlayer                               | ⏸                             |
+| 7   | M4: Resilience + observability（含 catalog cold-start 优化）  | ⏸                             |
 
 ---
 
-_最后更新：2026-05-01_
+_最后更新：2026-05-01（M2 落地）_
