@@ -149,7 +149,14 @@ export async function loadModelCatalog(params?: {
       const piSdk = await importPiSdk();
       logStage("pi-sdk-imported");
       const agentDir = resolveOpenClawAgentDir();
-      const { shouldSuppressBuiltInModel } = await loadModelSuppression();
+      const { buildBuiltInModelSuppressionPredicate } = await loadModelSuppression();
+      // Snapshot the manifest registry + suppression plan once for this catalog
+      // load. The previous per-entry call reloaded both on every iteration and
+      // wedged the event loop on workspaces with ~900 pi-sdk entries.
+      const isBuiltInModelSuppressed = buildBuiltInModelSuppressionPredicate({
+        config: cfg,
+        env: process.env,
+      });
       logStage("catalog-deps-ready");
       const authStorage = piSdk.discoverAuthStorage(
         agentDir,
@@ -173,7 +180,7 @@ export async function loadModelCatalog(params?: {
         if (!provider) {
           continue;
         }
-        if (shouldSuppressBuiltInModel({ provider, id, config: cfg })) {
+        if (isBuiltInModelSuppressed({ provider, id })) {
           continue;
         }
         const name = normalizeOptionalString(entry?.name ?? id) || id;

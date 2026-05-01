@@ -21,6 +21,63 @@ function listManifestModelCatalogSuppressions(params: {
   return planned.suppressions;
 }
 
+export type BuiltInModelSuppressionPredicate = (input: {
+  provider?: string | null;
+  id?: string | null;
+  baseUrl?: string | null;
+}) => boolean;
+
+// Builds a predicate that snapshots the manifest registry and the planned
+// suppression list once, so a caller filtering many catalog entries (e.g.
+// loadModelCatalog walking 900+ pi-sdk entries) does not pay the
+// registry-load + plan cost per call. Scoped to a single flow — the plugins
+// boundary forbids persistent caches for control-plane answers.
+export function buildBuiltInModelSuppressionPredicate(params: {
+  config?: OpenClawConfig;
+  workspaceDir?: string;
+  env?: NodeJS.ProcessEnv;
+}): BuiltInModelSuppressionPredicate {
+  const env = params.env ?? process.env;
+  const suppressions = listManifestModelCatalogSuppressions({
+    config: params.config,
+    workspaceDir: params.workspaceDir,
+    env,
+  });
+  const byMergeKey = new Map<string, ManifestModelCatalogSuppressionEntry[]>();
+  for (const entry of suppressions) {
+    const bucket = byMergeKey.get(entry.mergeKey);
+    if (bucket) {
+      bucket.push(entry);
+    } else {
+      byMergeKey.set(entry.mergeKey, [entry]);
+    }
+  }
+  return (input) => {
+    const provider = normalizeLowercaseStringOrEmpty(input.provider);
+    const modelId = normalizeLowercaseStringOrEmpty(input.id);
+    if (!provider || !modelId) {
+      return false;
+    }
+    const candidates = byMergeKey.get(buildModelCatalogMergeKey(provider, modelId));
+    if (!candidates) {
+      return false;
+    }
+    for (const candidate of candidates) {
+      if (
+        manifestSuppressionMatchesConditions({
+          suppression: candidate,
+          provider,
+          baseUrl: input.baseUrl ?? null,
+          config: params.config,
+        })
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+}
+
 function buildManifestSuppressionError(params: {
   provider: string;
   modelId: string;

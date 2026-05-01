@@ -985,8 +985,21 @@ export async function augmentModelCatalogWithProviderPlugins(params: {
   const supplemental = [] as ProviderAugmentModelCatalogContext["entries"];
   const traceTiming = process.env.OPENCLAW_DEBUG_INGRESS_TIMING === "1";
   const startedAt = traceTiming ? Date.now() : 0;
-  for (const plugin of resolveProviderPluginsForCatalogHooks(params)) {
+  const plugins = resolveProviderPluginsForCatalogHooks(params);
+  if (traceTiming) {
+    // eslint-disable-next-line no-console
+    console.error(
+      `[model-catalog] augment plugins-resolved count=${plugins.length} ids=${plugins
+        .map((p) => p.id)
+        .join(",")}`,
+    );
+  }
+  for (const plugin of plugins) {
     const t0 = traceTiming ? Date.now() : 0;
+    if (traceTiming) {
+      // eslint-disable-next-line no-console
+      console.error(`[model-catalog] augment plugin=${plugin.id} starting`);
+    }
     const next = await plugin.augmentModelCatalog?.(params.context);
     if (traceTiming) {
       const elapsed = Date.now() - t0;
@@ -994,6 +1007,11 @@ export async function augmentModelCatalogWithProviderPlugins(params: {
         // eslint-disable-next-line no-console
         console.error(
           `[model-catalog] augment plugin=${plugin.id} elapsedMs=${elapsed} entries=${next?.length ?? 0}`,
+        );
+      } else {
+        // eslint-disable-next-line no-console
+        console.error(
+          `[model-catalog] augment plugin=${plugin.id} done elapsedMs=${elapsed} entries=${next?.length ?? 0}`,
         );
       }
     }
