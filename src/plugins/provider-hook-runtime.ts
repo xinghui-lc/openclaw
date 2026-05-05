@@ -45,6 +45,20 @@ export function resolveProviderPluginsForHooks(params: {
 }): ProviderPlugin[] {
   const env = params.env ?? process.env;
   const workspaceDir = params.workspaceDir ?? getActivePluginRegistryWorkspaceDirFromState();
+  // Dev fast-path: short-circuit ONLY for exploratory per-call iterations
+  // (no onlyPluginIds and no providerRefs from the caller). The catalog path
+  // explicitly passes onlyPluginIds — it must keep working. Per-call hook
+  // fallback loops (e.g. normalizeProviderTransportWithPlugin line 445) walk
+  // every plugin to find one with the hook, paying ~9s each time. Volcengine
+  // registers none of those iteration hooks, so [] is the correct answer.
+  const __skipRaw = env.OPENCLAW_DEV_SKIP_PROVIDER_HOOKS?.trim().toLowerCase();
+  if (
+    (__skipRaw === "1" || __skipRaw === "true") &&
+    !params.onlyPluginIds?.length &&
+    !params.providerRefs?.length
+  ) {
+    return [];
+  }
   // Dev opt-out: honor OPENCLAW_CATALOG_PROVIDERS_ALLOWLIST. Without this, a
   // plugin-fallback hook lookup (e.g. isReasoningTagProvider for an alias
   // provider that didn't make it into the cached runtime set) loads all
