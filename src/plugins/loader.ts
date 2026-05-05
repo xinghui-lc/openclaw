@@ -2212,6 +2212,31 @@ function activatePluginRegistry(
 }
 
 export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegistry {
+  // Dev opt-out: OPENCLAW_CATALOG_PROVIDERS_ALLOWLIST is the single ground-
+  // truth env that pins which plugin runtimes the dev gateway will load. This
+  // sits at the lowest loader entry point so EVERY caller (catalog hooks,
+  // fallback hook lookups inside chat.send, runReplyAgent's provider
+  // resolution, etc) honors it. Without this gate, each independent caller
+  // synchronously loads all 116 bundled plugin runtimes and wedges the
+  // event loop for ~100s.
+  const __envForAllowlist = options.env ?? process.env;
+  const __allowRaw = __envForAllowlist.OPENCLAW_CATALOG_PROVIDERS_ALLOWLIST?.trim();
+  if (__allowRaw) {
+    const __allow = __allowRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (__allow.length > 0) {
+      // Force the allowlist as the definitive plugin set. Intersect with any
+      // caller-provided onlyPluginIds so we never widen — only narrow.
+      const __allowSet = new Set(__allow.map((id) => id.toLowerCase()));
+      const __callerIds = options.onlyPluginIds;
+      const __finalIds = __callerIds
+        ? __callerIds.filter((id) => __allowSet.has(id.toLowerCase()))
+        : __allow;
+      options = { ...options, onlyPluginIds: __finalIds };
+    }
+  }
   const {
     env,
     cfg,

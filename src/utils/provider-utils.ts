@@ -74,6 +74,24 @@ export function isReasoningTagProvider(
     model?: ProviderRuntimeModel;
   },
 ): boolean {
+  // Dev fast-path: when OPENCLAW_CATALOG_PROVIDERS_ALLOWLIST is set, only the
+  // allowlisted providers can possibly be in use. Tagged reasoning is a Google
+  // Gemini quirk; if google-generative-ai isn't in the allowlist, the answer
+  // is unconditionally false. Skip the plugin lookup that otherwise loads all
+  // bundled provider runtimes synchronously and wedges chat.send for ~20s.
+  const env = options?.env ?? process.env;
+  const allowRaw = env.OPENCLAW_CATALOG_PROVIDERS_ALLOWLIST?.trim();
+  if (allowRaw) {
+    const allow = new Set(
+      allowRaw
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    if (!allow.has("google-generative-ai")) {
+      return false;
+    }
+  }
   return (
     resolveReasoningOutputMode({
       provider,

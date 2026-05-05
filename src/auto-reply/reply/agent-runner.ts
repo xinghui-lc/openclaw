@@ -887,6 +887,10 @@ export async function runReplyAgent(params: {
     replyOperation: providedReplyOperation,
   } = params;
 
+  const __raT0 = Date.now();
+  const __ra = (s: string) =>
+    console.error(`[runReplyAgent-trace] ${s} elapsedMs=${Date.now() - __raT0}`);
+  __ra("entry");
   let activeSessionEntry = sessionEntry;
   const activeSessionStore = sessionStore;
   let activeIsNewSession = isNewSession;
@@ -982,12 +986,14 @@ export async function runReplyAgent(params: {
     return undefined;
   }
 
+  __ra("before-resolveQueuedReplyExecutionConfig");
   followupRun.run.config = await resolveQueuedReplyExecutionConfig(followupRun.run.config, {
     originatingChannel: sessionCtx.OriginatingChannel,
     messageProvider: followupRun.run.messageProvider,
     originatingAccountId: followupRun.originatingAccountId,
     agentAccountId: followupRun.run.agentAccountId,
   });
+  __ra("after-resolveQueuedReplyExecutionConfig");
 
   const replyToChannel = resolveOriginMessageProvider({
     originatingChannel: sessionCtx.OriginatingChannel,
@@ -1059,7 +1065,9 @@ export async function runReplyAgent(params: {
   let preflightCompactionApplied = false;
 
   try {
+    __ra("before-signalRunStart");
     await typingSignals.signalRunStart();
+    __ra("before-runPreflightCompactionIfNeeded");
 
     activeSessionEntry = await runPreflightCompactionIfNeeded({
       cfg,
@@ -1078,6 +1086,7 @@ export async function runReplyAgent(params: {
     preflightCompactionApplied =
       (activeSessionEntry?.compactionCount ?? 0) > prePreflightCompactionCount;
 
+    __ra("before-runMemoryFlushIfNeeded");
     activeSessionEntry = await runMemoryFlushIfNeeded({
       cfg,
       followupRun,
@@ -1154,6 +1163,7 @@ export async function runReplyAgent(params: {
         cleanupTranscripts: true,
       });
 
+    __ra("before-runAgentTurnWithFallback");
     replyOperation.setPhase("running");
     const runStartedAt = Date.now();
     const runOutcome = await runAgentTurnWithFallback({

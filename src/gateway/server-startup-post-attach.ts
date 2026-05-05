@@ -157,6 +157,33 @@ async function prewarmConfiguredPrimaryModel(params: {
   } catch (err) {
     params.log.warn(`startup model warmup failed for ${provider}/${model}: ${String(err)}`);
   }
+  // Dev opt-in: kick the full catalog load (provider runtimes + augment) AND warm
+  // the auto-reply agent runner / pi embedded runtime in the background, so the
+  // first webchat models.list and chat.send reuse the cached promises instead of
+  // paying the cold-import + cold-catalog cost (100-200s combined).
+  const bgPrewarmRaw = process.env.OPENCLAW_DEV_BACKGROUND_CATALOG_PREWARM?.trim().toLowerCase();
+  if (bgPrewarmRaw === "1" || bgPrewarmRaw === "true") {
+    void (async () => {
+      try {
+        const { loadModelCatalog } = await import("../agents/model-catalog.js");
+        await loadModelCatalog({ config: params.cfg });
+      } catch (err) {
+        params.log.warn(`background catalog prewarm failed: ${String(err)}`);
+      }
+    })();
+    void (async () => {
+      try {
+        await Promise.all([
+          import("../agents/pi-embedded.runtime.js"),
+          import("../auto-reply/reply/agent-runner.runtime.js"),
+          import("../auto-reply/reply/session-updates.runtime.js"),
+          import("../config/sessions/store.runtime.js"),
+        ]);
+      } catch (err) {
+        params.log.warn(`background reply-runtime prewarm failed: ${String(err)}`);
+      }
+    })();
+  }
 }
 
 async function prewarmConfiguredPrimaryModelWithTimeout(

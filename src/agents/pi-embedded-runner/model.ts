@@ -739,8 +739,14 @@ function resolveConfiguredFallbackModel(params: {
   agentDir?: string;
   runtimeHooks?: ProviderRuntimeHooks;
 }): Model<Api> | undefined {
+  const __fbT0 = Date.now();
+  const __fb = (s: string) =>
+    console.error(`[resolveConfiguredFallback-trace] ${s} elapsedMs=${Date.now() - __fbT0}`);
+  __fb(`entry provider=${params.provider} modelId=${params.modelId}`);
   const { provider, modelId, cfg, agentDir, runtimeHooks } = params;
+  __fb("before-resolveConfiguredProviderConfig");
   const providerConfig = resolveConfiguredProviderConfig(cfg, provider);
+  __fb(`after-resolveConfiguredProviderConfig has=${!!providerConfig}`);
   const requestTimeoutMs = resolveProviderRequestTimeoutMs(providerConfig?.timeoutSeconds);
   const configuredModel = findConfiguredProviderModel(providerConfig, provider, modelId);
   const providerHeaders = sanitizeModelHeaders(providerConfig?.headers, {
@@ -757,8 +763,10 @@ function resolveConfiguredFallbackModel(params: {
     configuredParams: configuredModel?.params,
   });
   if (!providerConfig && !modelId.startsWith("mock-")) {
+    __fb("exit-no-providerConfig");
     return undefined;
   }
+  __fb("before-resolveProviderTransport");
   const fallbackTransport = resolveProviderTransport({
     provider,
     api: resolveConfiguredProviderDefaultApi(providerConfig) ?? "openai-responses",
@@ -766,6 +774,8 @@ function resolveConfiguredFallbackModel(params: {
     cfg,
     runtimeHooks,
   });
+  __fb("after-resolveProviderTransport");
+  __fb("before-resolveProviderRequestConfig");
   const requestConfig = resolveProviderRequestConfig({
     provider,
     api: fallbackTransport.api ?? "openai-responses",
@@ -777,7 +787,9 @@ function resolveConfiguredFallbackModel(params: {
     capability: "llm",
     transport: "stream",
   });
-  return normalizeResolvedModel({
+  __fb("after-resolveProviderRequestConfig");
+  __fb("before-normalizeResolvedModel");
+  const __out = normalizeResolvedModel({
     provider,
     cfg,
     agentDir,
@@ -818,6 +830,8 @@ function resolveConfiguredFallbackModel(params: {
     ),
     runtimeHooks,
   });
+  __fb("after-normalizeResolvedModel");
+  return __out;
 }
 
 function shouldCompareProviderRuntimeResolvedModel(params: {
@@ -862,6 +876,10 @@ export function resolveModelWithRegistry(params: {
   agentDir?: string;
   runtimeHooks?: ProviderRuntimeHooks;
 }): Model<Api> | undefined {
+  const __mwT0 = Date.now();
+  const __mw = (s: string) =>
+    console.error(`[resolveModelWithRegistry-trace] ${s} elapsedMs=${Date.now() - __mwT0}`);
+  __mw("entry");
   const normalizedRef = {
     provider: params.provider,
     model: normalizeStaticProviderModelId(normalizeProviderId(params.provider), params.modelId),
@@ -873,7 +891,9 @@ export function resolveModelWithRegistry(params: {
   };
   const runtimeHooks = params.runtimeHooks ?? DEFAULT_PROVIDER_RUNTIME_HOOKS;
   const workspaceDir = normalizedParams.cfg?.agents?.defaults?.workspace;
+  __mw("before-resolveExplicitModelWithRegistry");
   const explicitModel = resolveExplicitModelWithRegistry(normalizedParams);
+  __mw(`after-resolveExplicitModelWithRegistry explicitKind=${explicitModel?.kind ?? "none"}`);
   if (explicitModel?.kind === "suppressed") {
     return undefined;
   }
@@ -899,12 +919,23 @@ export function resolveModelWithRegistry(params: {
       runtimeResolvedModel: pluginDynamicModel,
     });
   }
+  __mw("before-resolvePluginDynamicModelWithRegistry");
   const pluginDynamicModel = resolvePluginDynamicModelWithRegistry(normalizedParams);
+  __mw(`after-resolvePluginDynamicModelWithRegistry hasModel=${!!pluginDynamicModel}`);
   if (pluginDynamicModel) {
     return pluginDynamicModel;
   }
 
-  return resolveConfiguredFallbackModel(normalizedParams);
+  __mw("before-resolveConfiguredFallbackModel");
+  let fallbackModel: Model<Api> | undefined;
+  try {
+    fallbackModel = resolveConfiguredFallbackModel(normalizedParams);
+    __mw(`after-resolveConfiguredFallbackModel hasModel=${!!fallbackModel}`);
+  } catch (err) {
+    __mw(`resolveConfiguredFallbackModel-THREW: ${(err as Error)?.message ?? String(err)}`);
+    throw err;
+  }
+  return fallbackModel;
 }
 
 export function resolveModel(
@@ -1016,7 +1047,12 @@ export async function resolveModelAsync(
     };
   }
   const providerConfig = resolveConfiguredProviderConfig(cfg, normalizedRef.provider);
+  const __rmT0 = Date.now();
+  const __rm = (s: string) =>
+    console.error(`[resolveModelAsync-trace] ${s} elapsedMs=${Date.now() - __rmT0}`);
+  __rm(`entry-after-providerConfig explicitModel=${explicitModel?.kind ?? "none"}`);
   const resolveDynamicAttempt = async () => {
+    __rm("before-prepareProviderDynamicModel");
     await runtimeHooks.prepareProviderDynamicModel({
       provider: normalizedRef.provider,
       config: cfg,
@@ -1029,6 +1065,7 @@ export async function resolveModelAsync(
         providerConfig,
       },
     });
+    __rm("before-resolveModelWithRegistry");
     return resolveModelWithRegistry({
       provider: normalizedRef.provider,
       modelId: normalizedRef.model,
@@ -1038,7 +1075,8 @@ export async function resolveModelAsync(
       runtimeHooks,
     });
   };
-  let model =
+  __rm("before-shouldCompareProviderRuntimeResolvedModel");
+  const __useExplicit =
     explicitModel?.kind === "resolved" &&
     !shouldCompareProviderRuntimeResolvedModel({
       provider: normalizedRef.provider,
@@ -1046,9 +1084,10 @@ export async function resolveModelAsync(
       cfg,
       agentDir: resolvedAgentDir,
       runtimeHooks,
-    })
-      ? explicitModel.model
-      : await resolveDynamicAttempt();
+    });
+  __rm(`after-shouldCompareProviderRuntimeResolvedModel useExplicit=${__useExplicit}`);
+  let model = __useExplicit ? explicitModel.model : await resolveDynamicAttempt();
+  __rm(`after-model-resolution model=${!!model}`);
   if (!model && !explicitModel && options?.retryTransientProviderRuntimeMiss) {
     // Startup can race the first provider-runtime snapshot load on a fresh
     // gateway boot. Retry once before surfacing a user-visible "Unknown model"

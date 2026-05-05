@@ -299,6 +299,27 @@ export function resolvePluginProviders(params: {
   mode?: "runtime" | "setup";
   includeUntrustedWorkspacePlugins?: boolean;
 }): ProviderPlugin[] {
+  // Dev opt-out: OPENCLAW_CATALOG_PROVIDERS_ALLOWLIST gates EVERY plugin
+  // provider runtime load (catalog hooks, fallback hook lookups, fallback model
+  // resolution paths, etc). Without this, every chat.send walks ~10 resolve*
+  // call sites that each pay 13-25s plugin runtime cold-load. We also FORCE
+  // cache:true here so the second+ resolve in a turn is microseconds, not
+  // tens of seconds. Stale-cache risk in dev is acceptable since the
+  // allowlist already pins the provider set.
+  const __envAllowlist = (params.env ?? process.env).OPENCLAW_CATALOG_PROVIDERS_ALLOWLIST?.trim();
+  if (__envAllowlist) {
+    const __allow = __envAllowlist
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (__allow.length > 0) {
+      const __next: typeof params = { ...params, cache: true };
+      if (!params.onlyPluginIds) {
+        __next.onlyPluginIds = __allow;
+      }
+      params = __next;
+    }
+  }
   const base = resolvePluginProviderLoadBase(params);
   if (params.mode === "setup") {
     const loadState = resolveSetupProviderPluginLoadState(params, base);

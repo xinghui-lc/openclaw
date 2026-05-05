@@ -610,6 +610,26 @@ export function resolveCatalogHookProviderPluginIds(params: {
         rootConfig: params.config,
       }).activated,
   );
+  // Dev opt-out: skip the bundled-compat list (which loads every bundled provider
+  // runtime regardless of activation) so single-provider dev workflows don't pay
+  // the full ~100s catalog augment cost.
+  const env = params.env ?? process.env;
+  const allowlistRaw = env.OPENCLAW_CATALOG_PROVIDERS_ALLOWLIST?.trim();
+  if (allowlistRaw) {
+    const allow = new Set(
+      allowlistRaw
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    return enabledProviderPluginIds
+      .filter((id) => allow.has(id.toLowerCase()))
+      .toSorted((left, right) => left.localeCompare(right));
+  }
+  const onlyEnabledRaw = env.OPENCLAW_CATALOG_HOOKS_ONLY_ENABLED?.trim().toLowerCase();
+  if (onlyEnabledRaw === "1" || onlyEnabledRaw === "true") {
+    return enabledProviderPluginIds.toSorted((left, right) => left.localeCompare(right));
+  }
   const bundledCompatPluginIds = resolveBundledProviderCompatPluginIds(params);
   return [...new Set([...enabledProviderPluginIds, ...bundledCompatPluginIds])].toSorted(
     (left, right) => left.localeCompare(right),

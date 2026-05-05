@@ -273,6 +273,10 @@ function buildHandledReplyPayloads(reply?: ReplyPayload) {
 export async function runEmbeddedPiAgent(
   params: RunEmbeddedPiAgentParams,
 ): Promise<EmbeddedPiRunResult> {
+  const __piT0 = Date.now();
+  const __pi = (s: string) =>
+    console.error(`[runEmbeddedPi-trace] ${s} elapsedMs=${Date.now() - __piT0}`);
+  __pi("entry");
   // Resolve sessionKey early so all downstream consumers (hooks, LCM, compaction)
   // receive a non-null key even when callers omit it. See #60552.
   const effectiveSessionKey = backfillSessionKey({
@@ -318,9 +322,12 @@ export async function runEmbeddedPiAgent(
 
   throwIfAborted();
 
+  __pi("before-enqueueSession");
   return enqueueSession(() => {
+    __pi("inside-enqueueSession-callback");
     throwIfAborted();
     return enqueueGlobal(async () => {
+      __pi("inside-enqueueGlobal-callback");
       throwIfAborted();
       const started = Date.now();
       params.onExecutionStarted?.();
@@ -343,11 +350,13 @@ export async function runEmbeddedPiAgent(
           `[workspace-fallback] caller=runEmbeddedPiAgent reason=${workspaceResolution.fallbackReason} run=${params.runId} session=${redactedSessionId} sessionKey=${redactedSessionKey} agent=${workspaceResolution.agentId} workspace=${redactedWorkspace}`,
         );
       }
+      __pi("before-ensureRuntimePluginsLoaded");
       ensureRuntimePluginsLoaded({
         config: params.config,
         workspaceDir: resolvedWorkspace,
         allowGatewaySubagentBinding: params.allowGatewaySubagentBinding,
       });
+      __pi("after-ensureRuntimePluginsLoaded");
 
       let provider = (params.provider ?? DEFAULT_PROVIDER).trim() || DEFAULT_PROVIDER;
       let modelId = (params.model ?? DEFAULT_MODEL).trim() || DEFAULT_MODEL;
@@ -395,6 +404,7 @@ export async function runEmbeddedPiAgent(
         }
       }
 
+      __pi("before-resolveHookModelSelection");
       const hookSelection = await resolveHookModelSelection({
         prompt: params.prompt,
         attachments: buildBeforeModelResolveAttachments(params.images),
@@ -415,6 +425,7 @@ export async function runEmbeddedPiAgent(
         agentHarnessId: params.agentHarnessId,
       });
       const pluginHarnessOwnsTransport = agentHarness.id !== "pi";
+      __pi("before-resolveModelAsync(dynamic)");
       const dynamicModelResolution = await resolveModelAsync(
         provider,
         modelId,
@@ -427,13 +438,17 @@ export async function runEmbeddedPiAgent(
           skipPiDiscovery: true,
         },
       );
+      __pi("after-resolveModelAsync(dynamic)");
       const modelResolution =
         dynamicModelResolution.model || pluginHarnessOwnsTransport
           ? dynamicModelResolution
           : await (async () => {
+              __pi("before-ensureOpenClawModelsJson");
               await ensureOpenClawModelsJson(params.config, agentDir);
+              __pi("before-resolveModelAsync(full)");
               return await resolveModelAsync(provider, modelId, agentDir, params.config);
             })();
+      __pi("after-modelResolution");
       const { model, error, authStorage, modelRegistry } = modelResolution;
       if (!model) {
         throw new FailoverError(error ?? `Unknown model: ${provider}/${modelId}`, {
@@ -602,6 +617,7 @@ export async function runEmbeddedPiAgent(
         log,
       });
 
+      __pi("before-initializeAuthProfile");
       // Plugin harnesses own their model transport/auth. Running PI's generic
       // auth bootstrap here can turn synthetic provider markers into real
       // vendor-token refresh attempts before the plugin gets control.
@@ -610,6 +626,7 @@ export async function runEmbeddedPiAgent(
       } else if (lockedProfileId) {
         lastProfileId = lockedProfileId;
       }
+      __pi("after-initializeAuthProfile");
       const { sessionAgentId } = resolveSessionAgentIds({
         sessionKey: params.sessionKey,
         config: params.config,
@@ -739,11 +756,14 @@ export async function runEmbeddedPiAgent(
       };
       // Resolve the context engine once and reuse across retries to avoid
       // repeated initialization/connection overhead per attempt.
+      __pi("before-ensureContextEnginesInitialized");
       ensureContextEnginesInitialized();
+      __pi("before-resolveContextEngine");
       const contextEngine = await resolveContextEngine(params.config, {
         agentDir,
         workspaceDir: resolvedWorkspace,
       });
+      __pi("after-resolveContextEngine");
       try {
         let activeSessionId = params.sessionId;
         let activeSessionFile = params.sessionFile;
@@ -871,6 +891,7 @@ export async function runEmbeddedPiAgent(
           if (!runtimeAuthState && apiKeyInfo) {
             resolvedStreamApiKey = (apiKeyInfo as ApiKeyInfo).apiKey;
           }
+          __pi(`runLoop-iter=${runLoopIterations} before-buildAgentRuntimePlan`);
           const runtimePlan = buildAgentRuntimePlan({
             provider,
             modelId,
@@ -892,6 +913,7 @@ export async function runEmbeddedPiAgent(
             },
           });
 
+          __pi("before-runEmbeddedAttemptWithBackend");
           const rawAttempt = await runEmbeddedAttemptWithBackend({
             sessionId: activeSessionId,
             sessionKey: resolvedSessionKey,
