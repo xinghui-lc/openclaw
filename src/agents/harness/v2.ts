@@ -195,27 +195,16 @@ export async function runAgentHarnessV2LifecycleAttempt(
   let phase: AgentHarnessV2LifecyclePhase = "prepare";
   const startedAt = Date.now();
 
-  const __hT = (s: string) =>
-    console.error(`[harness-trace] ${s} elapsedMs=${Date.now() - startedAt}`);
-  __hT(`entry harness=${harness.id}`);
   emitAgentHarnessRunStarted(harness, params);
   try {
     phase = "prepare";
-    __hT("before-prepare");
     prepared = await harness.prepare(params);
-    __hT("after-prepare");
     phase = "start";
-    __hT("before-start");
     session = await harness.start(prepared);
-    __hT("after-start");
     phase = "send";
-    __hT("before-send");
     rawResult = await harness.send(session);
-    __hT("after-send");
     phase = "resolve";
-    __hT("before-resolveOutcome");
     result = await harness.resolveOutcome(session, rawResult);
-    __hT("after-resolveOutcome");
   } catch (error) {
     let cleanupFailed = false;
     try {

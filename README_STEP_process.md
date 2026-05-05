@@ -190,6 +190,7 @@ shouldSuppressBuiltInModel({ provider, id, config: cfg });
 
 - `audio-segmenter.ts` + `audio-segmenter.test.ts`（9 case）— `createAudioTurnBuffer({ maxBytes, maxDurationMs })`：每个 session 一个 per-turn 缓冲区，`feed(chunk)` 累加，`flush()` 拼接并清空，`reset()` 清空。超出 maxBytes 时按 FIFO 丢老 chunk；单 chunk > maxBytes 直接拒绝并清空避免半截；duration 超限自动重置。
 - `stt-adapter.ts` + `stt-adapter.test.ts`（8 case）— `SttProvider` 接口：
+
   ```ts
   interface SttProvider {
     readonly id: string;
@@ -206,6 +207,7 @@ shouldSuppressBuiltInModel({ provider, id, config: cfg });
   - `createMockSttProvider()` — 返回 `[mock-stt audio=NKB mime=... duration=...]` 占位文本，方便 plumbing 测试。
   - `createVolcengineSttProvider({ appId, accessToken, ... })` — 骨架，目前 `transcribe` 直接抛 actionable 错误。等到 credentials 来源确定后再补真实 REST 调用。
   - `transcribeWithTimeout(provider, req, timeoutMs)` — 用 AbortController 实现的超时 wrapper。
+
 - `stt-provider-factory.ts` — 读 `OPENCLAW_MEDIA_CALL_STT_PROVIDER`：默认 `mock`，设为 `volcengine` 时尝试 volcengine（含未实现的预期错误）。
 - `relay.ts` — 重写：
   - 每个 session 持有 `audioTurn: AudioTurnBuffer` 与 `sttProvider: SttProvider`（factory 解析，测试可用 `__setSttProviderForTest()` 注入）。
@@ -233,7 +235,33 @@ shouldSuppressBuiltInModel({ provider, id, config: cfg });
 | `pnpm tsgo:core`                | ✅          |
 | `pnpm build`                    | ✅          |
 
-### 5.3 端到端预期
+### 5.3 端到端预期 ✅ 已验证（2026-05-05）
+
+实际运行结果（dev gateway，仅 volcengine provider，浏览器 Chrome 147）：
+
+- 视频按钮 → 摄像头权限弹窗 → 96×64 自预览出现 ✓
+- ws frames `media.call.start` / `media.call.audio` / `media.call.video` 正常往返 ✓
+- status `connecting → live` ✓
+- VAD 检测到说话 → 静默 0.8s → 自动 `turn.end` ✓
+- 看到 `[recognizing…]` → `[mock-stt audio=22.9KB mime=audio/webm;codecs=opus duration=7920ms lang=auto]` ✓
+- 文案 `OpenClaw: (M2 stub) heard: ...` 是 §6 待替换的 stub ✓
+
+### 5.4 dev gateway 修复（M1/M2 验证过程中发现的阻塞问题）
+
+走 dev gateway（`node dist/entry.js gateway run`）跑 chat.send 时陆续命中 8 类阻塞，都是 dev build 特有（global openclaw 因为 in-process cache 长期存活感知不到）：
+
+1. **stale persisted plugin registry**：`~/.openclaw/plugins/installs.json` 指向全局安装路径。dev build 的 `dist-runtime/extensions/` 不匹配 → `loadPluginManifestRegistryForPluginRegistry` 全量 116 plugin re-scan 183s。修：dev script 启动前运行 `node dist/entry.js plugins registry --refresh`。
+2. **catalog 全量 provider runtime 加载** (~105s `augment` 阶段)：53 个 bundled provider 即使没启用也走 runtime 装载。修：`OPENCLAW_CATALOG_PROVIDERS_ALLOWLIST` 在 4 个 loader 入口下沉。
+3. **`isReasoningTagProvider` 触发完整 plugin runtime 加载** (~127s)：`tagged` 模式只对 google-generative-ai 生效。修：`src/utils/provider-utils.ts` env-allowlist 没 google → 直接 `return false`。
+4. **`resolveProviderRuntimePlugin/HookPlugin` cache:false 全量加载** (~13–25s × N)：chat.send 路径上有 4+ 个 hook lookup 入口。volcengine 没注册任何 runtime hook，全部返回 undefined 才对。修：`OPENCLAW_DEV_SKIP_PROVIDER_HOOKS=1` 在 `provider-hook-runtime.ts` short-circuit。
+5. **`media.call.event` 缺失 `EVENT_SCOPE_GUARDS` 条目** (M1 致命)：gateway emit 的 ready/transcript/agent.text 全部被 `hasEventScope` 静默 drop → status 永远 connecting。修：`src/gateway/server-broadcast.ts` 加 `"media.call.event": [WRITE_SCOPE]`。**这是 M1 真 bug，必须保留到 master**。
+6. **Permissions-Policy `camera=()` 阻断 getUserMedia**：dev gateway HTTP 默认 header 关掉了 camera。修：`src/gateway/http-common.ts` 改 `camera=(self)`。**也是真 bug**。
+7. **孤儿 session-write-lock** (`*.jsonl.lock`)：之前 wedge 进程被 SIGKILL 留下的 lock 让 pi-coding-agent SessionManager 在 `resolveModelAsync` 内 deadlock。修：dev script 启动前 `find ~/.openclaw -name '*.jsonl.lock' -delete`。
+8. **dev 模式没 background prewarm**：首次 webchat 连接才触发 catalog 冷启动 → 用户面前转 60+s。修：`OPENCLAW_DEV_BACKGROUND_CATALOG_PREWARM=1` 在 `server-startup-post-attach.ts` 启动后异步 prewarm catalog + reply runtime。
+
+最终 dev 启动脚本：`scripts/dev-volcengine-gw.sh`。一键 build + refresh registry + 清 stale lock/tmp + 起 gateway，env vars 已就位。
+
+### 5.5 端到端预期（原始描述）
 
 webchat 进入通话后：
 
@@ -246,18 +274,48 @@ webchat 进入通话后：
 
 ---
 
-## 6. 下一步（M3：AgentBridge + TTS）
+## 6. 下一步（M3：AgentBridge + ASR/TTS — 走免费方案）
 
-### 6.1 任务
+> 用户决定：**M3 不用 volcengine STT/TTS，全部走免费方案**。LLM 文本生成仍然 volcengine（已通），ASR/TTS 改 browser Web Speech API（完全免费、无网络依赖、Chrome/Safari 内置）。
 
-- **#5** AgentBridge：把 `transcript.final` 接进现有 chat agent 调度路径（取代 relay 里的 `(M2 stub) heard:` 占位）。需要：
-  - 找到 webchat 现在发文本走的 ingress（多半是 `chat.send` 之类的 ws method）。
-  - 抽一个 `MultimodalTurnInput { text: string; images?: Buffer[]; audio?: Buffer }` 喂到同一个 agent runner，但事件 sink 改成 `media.call.event` topic（不污染 chat history）。
-  - 也可以选择就把 turn 的文本插进同一个 chat session 的对话流，让 webchat 文本和语音 chat 共用 history。两种取舍要先和用户对齐。
-- **#6** TTS 流式 + AudioPlayer：
-  - 服务端：抽 `TtsProvider`（mock + volcengine 占位），把 agent.text delta 喂进去 → emit `audio` 事件（base64 webm-opus chunk）。
-  - 客户端：`AudioPlayer.enqueue` 已存在，主要是注意 mute-during-playback 逻辑。
-  - mock 实现可以直接用 SpeechSynthesis 或者干脆只发一个 silent webm，验证管道。
+### 6.1 选型对比
+
+| 能力 | 选                                       | 理由                                                                                                                                                        |
+| ---- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ASR  | **Web Speech API** (`SpeechRecognition`) | 浏览器内置，免费，Chrome 用 Google 服务（不消耗用户配额）。延迟低、中英都行。fallback：`@xenova/transformers` 跑 Whisper-tiny（~40MB 模型，纯前端，离线）。 |
+| TTS  | **Web Speech API** (`SpeechSynthesis`)   | 同上，免费。多个内置音色。fallback：mock silent webm 验证管道。                                                                                             |
+| LLM  | volcengine-plan/ark-code-latest          | 文本 chat 已通，复用                                                                                                                                        |
+
+### 6.2 架构变更（vs M2 原计划）
+
+- **ASR 客户端化**：M2 在 gateway 跑 `SttProvider`。M3 改成浏览器端用 Web Speech API 做 ASR，把识别结果以 `transcript.final` text 形式直接 ws 推到 gateway。Gateway 端的 `SttProvider` 接口保留作为 phase-2 server-side fallback（apps→Mac gateway 路径仍走服务端 STT）。
+- **TTS 客户端化**：M3 由 webchat 收到 `agent.text` delta 后调用 `SpeechSynthesis.speak()` 直接说出来，不走 gateway audio chunk 通道。Gateway 的 `TtsProvider` 接口保留作为 phase-2 server-side path。
+- **AgentBridge** 仍在 gateway 端：替换 `(M2 stub) heard:` 占位为真 agent runner 调度，复用 chat.send 链路。
+
+### 6.3 任务清单
+
+- **#5** AgentBridge — gateway 侧
+  - 把 relay.ts `runTurnEnd` 里的 stub `agent.text` 替换成真 chat agent 调度
+  - 选项 A：写到同一个 chat session（语音和文本共用 history）
+  - 选项 B：单开 media-call session（不污染 chat history）
+  - **建议 A**（用户问到时再确认）：方便回看，且 chat.send 已 prove 工作
+- **#6** Browser ASR — webchat 侧
+  - 新文件 `ui/src/ui/chat/media-call/asr-browser.ts`：包装 `SpeechRecognition`，输出 `{text, isFinal, confidence}` 流
+  - `session.ts` 收到 VAD turn-end → 取 ASR final 文本 → ws 发新 method `media.call.transcript`（替代/补充现 audio chunk 上传）
+  - Gateway 加 `media.call.transcript` handler，直接走 AgentBridge
+  - 浏览器不支持 SpeechRecognition 时降级走 audio chunk + gateway STT（保留 M2 路径）
+- **#7** Browser TTS — webchat 侧
+  - 新文件 `ui/src/ui/chat/media-call/tts-browser.ts`：包装 `SpeechSynthesis`，提供 `speak(text)` / `cancel()` / `onBoundary` 用于 mute-during-playback
+  - 收到 `agent.text` delta → buffer 句子 → `speak()`
+  - 配合现有 `AudioPlayer.enqueue` 不冲突（TTS 走 SpeechSynthesis，gateway audio 仍走 AudioPlayer）
+
+### 6.4 流程
+
+1. snapshot `feat/mediaExt-step3` → 开 `feat/mediaExt-step4`（已开）
+2. 先做 #6 (Browser ASR) 取代 mock STT 输出，验证浏览器→gateway transcript 文本流
+3. 再做 #5 (AgentBridge) 接真 LLM
+4. 最后做 #7 (Browser TTS) 把 LLM 回复说出来
+5. 写 Step4 进度到本文件 §7
 
 ### 6.2 拟流程
 
@@ -336,19 +394,19 @@ pnpm build                          # lazy boundary / dist 校验
 
 ## 8. 当前任务清单（与 TaskList 同步）
 
-| #   | 内容                                                          | 状态                          |
-| --- | ------------------------------------------------------------- | ----------------------------- |
-| 1   | M1: Skeleton — gateway video-call relay + UI module scaffold  | ✅                            |
-| 2   | M1: Protocol schemas for `media.call.*`                       | ✅                            |
-| 4   | M2: Frame sampler — pHash dedupe + ring buffer                | ✅                            |
-| 8   | M4: Phase-2 transport seam                                    | ✅                            |
-| 9   | Diagnose `models.list` hang and unblock basic volcengine chat | ✅（Step2 修复）              |
-| 10  | Verify volcengine chat round-trip in webchat（人工）          | 🟡 等待用户验证               |
-| 3   | M2: Audio path — segmenter + VAD + STT adapter                | ✅（Step3 提交 `b8e7cbff99`） |
-| 5   | M3: AgentBridge — multimodal turn dispatch to chat agent      | ⏸ 下一步                      |
-| 6   | M3: TTS streaming + AudioPlayer                               | ⏸                             |
-| 7   | M4: Resilience + observability（含 catalog cold-start 优化）  | ⏸                             |
+| #   | 内容                                                          | 状态                      |
+| --- | ------------------------------------------------------------- | ------------------------- |
+| 1   | M1: Skeleton — gateway video-call relay + UI module scaffold  | ✅                        |
+| 2   | M1: Protocol schemas for `media.call.*`                       | ✅                        |
+| 4   | M2: Frame sampler — pHash dedupe + ring buffer                | ✅                        |
+| 8   | M4: Phase-2 transport seam                                    | ✅                        |
+| 9   | Diagnose `models.list` hang and unblock basic volcengine chat | ✅（Step2 修复）          |
+| 10  | Verify volcengine chat round-trip in webchat（人工）          | ✅ 用户已验证 2026-05-05  |
+| 3   | M2: Audio path — segmenter + VAD + STT adapter                | ✅ 用户已验证 2026-05-05  |
+| 5   | M3: AgentBridge — multimodal turn dispatch to chat agent      | ⏸ Step4 入手              |
+| 6   | M3: Browser ASR/TTS（改免费 Web Speech API）                  | ⏸ Step4 入手              |
+| 7   | M4: Resilience + observability（含 catalog cold-start 优化）  | 🟡 dev gateway 部分已固化 |
 
 ---
 
-_最后更新：2026-05-01（M2 落地）_
+_最后更新：2026-05-05（M1+M2 用户验证通过；dev gateway 8 类阻塞修复固化；Step4 改用免费 Web Speech API 方案）_

@@ -1047,13 +1047,8 @@ export async function runAgentTurnWithFallback(params: {
     };
   };
 
-  const __atT0 = Date.now();
-  const __at = (s: string) =>
-    console.error(`[runAgentTurn-trace] ${s} elapsedMs=${Date.now() - __atT0}`);
-  __at("entry-while-loop");
   while (true) {
     try {
-      __at("while-iter-start");
       const normalizeStreamingText = (payload: ReplyPayload): { text?: string; skip: boolean } => {
         let text = payload.text;
         const reply = resolveSendableOutboundReplyParts(payload);
@@ -1339,7 +1334,6 @@ export async function runAgentTurnWithFallback(params: {
           return (async () => {
             let attemptCompactionCount = 0;
             try {
-              __at(`before-runEmbeddedPiAgent provider=${provider} model=${model}`);
               const result = await runEmbeddedPiAgent({
                 ...embeddedContext,
                 allowGatewaySubagentBinding: true,

@@ -696,12 +696,7 @@ export async function runPreparedReply(
         inlineMode: perMessageQueueMode,
         inlineOptions: perMessageQueueOptions,
       });
-  const __traceT0 = Date.now();
-  const __trace = (s: string) =>
-    console.error(`[chat-trace] ${s} elapsedMs=${Date.now() - __traceT0}`);
-  __trace("after-skill-snapshot");
   const piRuntime = useFastReplyRuntime ? null : await loadPiEmbeddedRuntime();
-  __trace("after-loadPiEmbeddedRuntime");
   const sessionLaneKey = piRuntime
     ? piRuntime.resolveEmbeddedSessionLane(sessionKey ?? sessionIdFinal)
     : undefined;
@@ -726,9 +721,7 @@ export async function runPreparedReply(
         storePath,
         isNewSession,
       });
-  __trace("before-loadAgentRunnerRuntime");
   const { runReplyAgent } = await loadAgentRunnerRuntime();
-  __trace("after-loadAgentRunnerRuntime");
   const queueKey = sessionKey ?? sessionIdFinal;
   preparedSessionState = resolvePreparedSessionState();
   const resolveActiveQueueSessionId = () =>
@@ -744,9 +737,7 @@ export async function runPreparedReply(
       isStreaming: piRuntime.isEmbeddedPiRunStreaming(activeSessionId),
     };
   };
-  __trace("before-resolveQueueBusyState");
   let { activeSessionId, isActive, isStreaming } = resolveQueueBusyState();
-  __trace(`after-resolveQueueBusyState isActive=${isActive}`);
   const shouldSteer = resolvedQueue.mode === "steer" || resolvedQueue.mode === "steer-backlog";
   const shouldFollowup =
     resolvedQueue.mode === "followup" ||
@@ -758,7 +749,6 @@ export async function runPreparedReply(
     shouldFollowup,
     queueMode: resolvedQueue.mode,
   });
-  __trace(`before-queue-block isActive=${isActive} action=${activeRunQueueAction}`);
   if (isActive && activeRunQueueAction === "run-now") {
     const queueState = await resolvePreparedReplyQueueState({
       activeRunQueueAction,
@@ -795,13 +785,11 @@ export async function runPreparedReply(
     }
     ({ activeSessionId, isActive, isStreaming } = queueState.busyState);
   }
-  __trace("after-queue-block");
   const authProfileIdSource = preparedSessionState.sessionEntry?.authProfileOverrideSource;
   const runHasSessionModelOverride = Boolean(
     normalizeOptionalString(preparedSessionState.sessionEntry?.modelOverride) ||
     normalizeOptionalString(preparedSessionState.sessionEntry?.providerOverride),
   );
-  __trace("before-build-followupRun");
   const followupRun = {
     prompt: queuedBody,
     transcriptPrompt: transcriptCommandBody,
@@ -856,19 +844,15 @@ export async function runPreparedReply(
       authProfileId,
       authProfileIdSource,
       thinkLevel: resolvedThinkLevel,
-      fastMode: ((): boolean => {
-        if (useFastReplyRuntime) return false;
-        __trace("before-resolveFastModeState");
-        const r = resolveFastModeState({
-          cfg,
-          provider,
-          model,
-          agentId,
-          sessionEntry: preparedSessionState.sessionEntry,
-        }).enabled;
-        __trace("after-resolveFastModeState");
-        return r;
-      })(),
+      fastMode: useFastReplyRuntime
+        ? false
+        : resolveFastModeState({
+            cfg,
+            provider,
+            model,
+            agentId,
+            sessionEntry: preparedSessionState.sessionEntry,
+          }).enabled,
       verboseLevel: resolvedVerboseLevel,
       reasoningLevel: resolvedReasoningLevel,
       elevatedLevel: resolvedElevatedLevel,
@@ -892,17 +876,14 @@ export async function runPreparedReply(
       extraSystemPromptStatic: extraSystemPromptStaticParts.join("\n\n"),
       skipProviderRuntimeHints: useFastReplyRuntime,
       allowEmptyAssistantReplyAsSilent,
-      ...((): { enforceFinalTag?: true } => {
-        if (useFastReplyRuntime) return {};
-        __trace("before-isReasoningTagProvider");
-        const r = isReasoningTagProvider(provider, {
-          config: cfg,
-          workspaceDir,
-          modelId: model,
-        });
-        __trace("after-isReasoningTagProvider");
-        return r ? { enforceFinalTag: true } : {};
-      })(),
+      ...(!useFastReplyRuntime &&
+      isReasoningTagProvider(provider, {
+        config: cfg,
+        workspaceDir,
+        modelId: model,
+      })
+        ? { enforceFinalTag: true }
+        : {}),
     },
   };
 
@@ -914,7 +895,6 @@ export async function runPreparedReply(
         }
       : undefined;
 
-  __trace("before-runReplyAgent");
   return runReplyAgent({
     commandBody: prefixedCommandBody,
     transcriptCommandBody,
