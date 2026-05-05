@@ -254,8 +254,17 @@ export function applyControl(params: {
 }
 
 // Browser-side ASR pipes recognized text directly. We skip server-side STT
-// entirely, drop any buffered audio for this turn (it's redundant — the
-// browser already recognized it locally), and run the same agent stub.
+// entirely and we DO NOT dispatch an agent here — the webchat client routes
+// the final transcript through the regular chat.send path so the spoken turn
+// lands in chat history and the real LLM runs (M3 AgentBridge architecture
+// option A: shared chat session).
+//
+// All this function does is:
+//   - partial: emit transcript.partial so the call panel shows live recognition
+//   - final:   drop any buffered audio for this turn (browser already recognized
+//              it) and emit transcript.final purely for telemetry / logging.
+//              The webchat client never displays this — it watches the chat
+//              broadcast for the agent reply that chat.send produces.
 export function acceptBrowserTranscript(params: {
   callSessionId: string;
   connId: string;
@@ -273,34 +282,13 @@ export function acceptBrowserTranscript(params: {
     });
     return;
   }
-  // Final transcript: clear any audio we had buffered for this turn (browser
-  // ASR already covered it) and run the same agent stub the audio path uses.
   session.audioTurn.reset();
-  void runTurnEndWithText(session, params.text);
-}
-
-async function runTurnEndWithText(session: CallSession, transcriptText: string): Promise<void> {
-  const turnId = randomUUID();
-  if (session.closed) {
-    return;
-  }
   emit(session, {
     callSessionId: session.id,
     type: "transcript.final",
-    text: transcriptText,
-    turnId,
+    text: params.text,
+    turnId: randomUUID(),
   });
-  // Same M2 stub agent as runTurnEnd; M3 replaces with AgentBridge.
-  emit(session, {
-    callSessionId: session.id,
-    type: "agent.text",
-    delta: transcriptText
-      ? `(M3 browser-asr stub) heard: ${transcriptText}`
-      : "(M3 browser-asr stub) empty transcript",
-    turnId,
-    done: true,
-  });
-  emit(session, { callSessionId: session.id, type: "agent.done", turnId });
 }
 
 async function runTurnEnd(session: CallSession): Promise<void> {

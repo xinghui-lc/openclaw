@@ -167,8 +167,17 @@ export class MediaCallSession {
     // own STT for this turn and routes the text through the agent stub.
     // Falls back to the audio-chunk + server STT pipeline when ASR isn't
     // running (unsupported browser or recognizer error).
+    console.error(`[mc-trace] endTurn fired asr=${!!this.asr}`);
     if (this.asr) {
       this.asr.finalize();
+      // Safety: clear gate if onFinal didn't fire (empty transcript) so VAD
+      // can keep working.
+      setTimeout(() => {
+        if (this.turnPending) {
+          console.error("[mc-trace] turnPending stuck after finalize, clearing");
+          this.turnPending = false;
+        }
+      }, 200);
       return;
     }
     void this.client
@@ -209,17 +218,42 @@ export class MediaCallSession {
           })
           .catch(() => {});
       },
-      onFinal: (text, lang, confidence) => {
+      onFinal: (text, _lang, _confidence) => {
+        console.error(`[mc-trace] onFinal text=${JSON.stringify(text).slice(0, 80)}`);
         if (!this.callSessionId || this.closed) return;
+        const trimmed = text.trim();
+        if (!trimmed) {
+          console.error("[mc-trace] onFinal empty -> clear gate, no chat.send");
+          this.turnPending = false;
+          return;
+        }
+        console.error(`[mc-trace] onFinal -> chat.send "${trimmed.slice(0, 60)}"`);
+        // Bridge the recognized text into the regular chat pipeline so:
+        //   1. the user's spoken turn lands in chat history (visible in the
+        //      chat panel — user can scroll back through voice + text),
+        //   2. the agent runs through the same chat.send path that text
+        //      messages use (real LLM, not the M2 stub),
+        //   3. agent reply streams via the existing `chat` event broadcast
+        //      and renders in the chat panel.
+        // Locally reset turnPending immediately so VAD can pick up the next
+        // utterance while the agent is still streaming its reply.
+        const idempotencyKey = `media-call:${this.callSessionId}:${Date.now()}`;
         void this.client
-          .request("media.call.transcript", {
-            callSessionId: this.callSessionId,
-            text,
-            isFinal: true,
-            lang,
-            confidence,
+          .request("chat.send", {
+            sessionKey: this.sessionKey,
+            message: trimmed,
+            idempotencyKey,
           })
-          .catch(() => {});
+          .catch((err) => {
+            this.callbacks.onTranscript?.({
+              role: "assistant",
+              text: `[chat.send failed: ${err instanceof Error ? err.message : String(err)}]`,
+              final: true,
+            });
+          })
+          .finally(() => {
+            this.turnPending = false;
+          });
       },
       onError: (err) => {
         // Keep the call alive on ASR failure — VAD-driven endTurn will fall
