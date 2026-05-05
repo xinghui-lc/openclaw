@@ -145,6 +145,7 @@ import {
   MediaCallStartParamsSchema,
   MediaCallStartResultSchema,
   MediaCallStopParamsSchema,
+  MediaCallTranscriptParamsSchema,
   MediaCallVideoFrameParamsSchema,
 } from "./media-call.js";
 import {
@@ -326,6 +327,7 @@ export const ProtocolSchemas = {
   MediaCallAudioFrameParams: MediaCallAudioFrameParamsSchema,
   MediaCallVideoFrameParams: MediaCallVideoFrameParamsSchema,
   MediaCallControlParams: MediaCallControlParamsSchema,
+  MediaCallTranscriptParams: MediaCallTranscriptParamsSchema,
   MediaCallStopParams: MediaCallStopParamsSchema,
   MediaCallOkResult: MediaCallOkResultSchema,
   MediaCallServerEvent: MediaCallServerEventSchema,

@@ -1,4 +1,5 @@
 import {
+  acceptBrowserTranscript,
   applyControl,
   createMediaCallSession,
   ingestAudio,
@@ -13,6 +14,7 @@ import {
   validateMediaCallControlParams,
   validateMediaCallStartParams,
   validateMediaCallStopParams,
+  validateMediaCallTranscriptParams,
   validateMediaCallVideoFrameParams,
 } from "../protocol/index.js";
 import { formatForLog } from "../ws-log.js";
@@ -133,6 +135,36 @@ export const mediaCallHandlers: GatewayRequestHandlers = {
         callSessionId: params.callSessionId,
         connId,
         type: params.type,
+      });
+      respond(true, { ok: true }, undefined);
+    } catch (err) {
+      respond(false, undefined, unavailable(formatForLog(err)));
+    }
+  },
+  "media.call.transcript": ({ params, respond, client }) => {
+    if (!validateMediaCallTranscriptParams(params)) {
+      respond(
+        false,
+        undefined,
+        errorShape(
+          ErrorCodes.INVALID_REQUEST,
+          `invalid media.call.transcript params: ${formatValidationErrors(validateMediaCallTranscriptParams.errors)}`,
+        ),
+      );
+      return;
+    }
+    const connId = client?.connId;
+    if (!connId) {
+      respond(false, undefined, unavailable("media-call requires a connected client"));
+      return;
+    }
+    try {
+      acceptBrowserTranscript({
+        callSessionId: params.callSessionId,
+        connId,
+        text: params.text,
+        isFinal: params.isFinal,
+        ...(params.lang ? { lang: params.lang } : {}),
       });
       respond(true, { ok: true }, undefined);
     } catch (err) {

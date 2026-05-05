@@ -66,6 +66,8 @@ import {
   MediaCallStartResultSchema,
   type MediaCallStopParams,
   MediaCallStopParamsSchema,
+  type MediaCallTranscriptParams,
+  MediaCallTranscriptParamsSchema,
   type MediaCallVideoFrameParams,
   MediaCallVideoFrameParamsSchema,
   type TalkRealtimeRelayAudioParams,
@@ -534,6 +536,9 @@ export const validateMediaCallVideoFrameParams = ajv.compile<MediaCallVideoFrame
 export const validateMediaCallControlParams = ajv.compile<MediaCallControlParams>(
   MediaCallControlParamsSchema,
 );
+export const validateMediaCallTranscriptParams = ajv.compile<MediaCallTranscriptParams>(
+  MediaCallTranscriptParamsSchema,
+);
 export const validateMediaCallStopParams =
   ajv.compile<MediaCallStopParams>(MediaCallStopParamsSchema);
 export const validateMediaCallOkResult = ajv.compile<MediaCallOkResult>(MediaCallOkResultSchema);
@@ -752,6 +757,7 @@ export {
   MediaCallAudioFrameParamsSchema,
   MediaCallVideoFrameParamsSchema,
   MediaCallControlParamsSchema,
+  MediaCallTranscriptParamsSchema,
   MediaCallStopParamsSchema,
   MediaCallOkResultSchema,
   MediaCallServerEventSchema,

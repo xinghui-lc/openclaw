@@ -139,6 +139,7 @@ const METHOD_SCOPE_GROUPS: Record<OperatorScope, readonly string[]> = {
     "media.call.audio",
     "media.call.video",
     "media.call.control",
+    "media.call.transcript",
     "media.call.stop",
     "talk.speak",
     "tts.enable",

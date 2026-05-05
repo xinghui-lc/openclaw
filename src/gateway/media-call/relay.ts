@@ -253,6 +253,56 @@ export function applyControl(params: {
   }
 }
 
+// Browser-side ASR pipes recognized text directly. We skip server-side STT
+// entirely, drop any buffered audio for this turn (it's redundant — the
+// browser already recognized it locally), and run the same agent stub.
+export function acceptBrowserTranscript(params: {
+  callSessionId: string;
+  connId: string;
+  text: string;
+  isFinal: boolean;
+  lang?: string;
+}): void {
+  const session = getSession(params.callSessionId, params.connId);
+  session.lastActivityMs = Date.now();
+  if (!params.isFinal) {
+    emit(session, {
+      callSessionId: session.id,
+      type: "transcript.partial",
+      text: params.text,
+    });
+    return;
+  }
+  // Final transcript: clear any audio we had buffered for this turn (browser
+  // ASR already covered it) and run the same agent stub the audio path uses.
+  session.audioTurn.reset();
+  void runTurnEndWithText(session, params.text);
+}
+
+async function runTurnEndWithText(session: CallSession, transcriptText: string): Promise<void> {
+  const turnId = randomUUID();
+  if (session.closed) {
+    return;
+  }
+  emit(session, {
+    callSessionId: session.id,
+    type: "transcript.final",
+    text: transcriptText,
+    turnId,
+  });
+  // Same M2 stub agent as runTurnEnd; M3 replaces with AgentBridge.
+  emit(session, {
+    callSessionId: session.id,
+    type: "agent.text",
+    delta: transcriptText
+      ? `(M3 browser-asr stub) heard: ${transcriptText}`
+      : "(M3 browser-asr stub) empty transcript",
+    turnId,
+    done: true,
+  });
+  emit(session, { callSessionId: session.id, type: "agent.done", turnId });
+}
+
 async function runTurnEnd(session: CallSession): Promise<void> {
   const turnId = randomUUID();
   const flushed = session.audioTurn.flush();

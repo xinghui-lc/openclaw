@@ -83,6 +83,20 @@ export const MediaCallControlParamsSchema = Type.Object(
   { additionalProperties: false },
 );
 
+// Browser-side ASR (Web Speech API or local Whisper) sends final / interim
+// transcripts directly instead of audio chunks. Gateway treats `isFinal: true`
+// as a turn end and skips its own STT step.
+export const MediaCallTranscriptParamsSchema = Type.Object(
+  {
+    callSessionId: NonEmptyString,
+    text: Type.String(),
+    isFinal: Type.Boolean(),
+    lang: Type.Optional(Type.String()),
+    confidence: Type.Optional(Type.Number()),
+  },
+  { additionalProperties: false },
+);
+
 export const MediaCallStopParamsSchema = Type.Object(
   {
     callSessionId: NonEmptyString,

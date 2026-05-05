@@ -1,4 +1,5 @@
 import type { GatewayBrowserClient, GatewayEventFrame } from "../../gateway.ts";
+import { BrowserAsr, isBrowserAsrSupported } from "./asr-browser.ts";
 import { AudioPlayer } from "./audio-player.ts";
 import { CaptureManager } from "./capture-manager.ts";
 import type {
@@ -40,6 +41,7 @@ export class MediaCallSession {
   private capture: CaptureManager | null = null;
   private player: AudioPlayer | null = null;
   private vad: VoiceActivityDetector | null = null;
+  private asr: BrowserAsr | null = null;
   private callSessionId: string | null = null;
   private unsubscribe: (() => void) | null = null;
   private status: MediaCallStatus = "idle";
@@ -127,6 +129,7 @@ export class MediaCallSession {
         },
       });
       this.startVad(stream);
+      this.startAsr();
     } catch (err) {
       this.setStatus("error", err instanceof Error ? err.message : String(err));
       this.cleanupLocalResources();
@@ -159,6 +162,15 @@ export class MediaCallSession {
       return;
     }
     this.turnPending = true;
+    // Browser ASR path: lock in the recognizer's accumulated text and send it
+    // as `media.call.transcript { isFinal: true }`. Gateway short-circuits its
+    // own STT for this turn and routes the text through the agent stub.
+    // Falls back to the audio-chunk + server STT pipeline when ASR isn't
+    // running (unsupported browser or recognizer error).
+    if (this.asr) {
+      this.asr.finalize();
+      return;
+    }
     void this.client
       .request("media.call.control", {
         callSessionId: this.callSessionId,
@@ -179,6 +191,50 @@ export class MediaCallSession {
         type: muted ? "audio.mute" : "audio.unmute",
       })
       .catch(() => {});
+  }
+
+  private startAsr(): void {
+    if (this.asr || !isBrowserAsrSupported()) {
+      return;
+    }
+    const asr = new BrowserAsr({
+      onPartial: (text, lang) => {
+        if (!this.callSessionId || this.closed || !text) return;
+        void this.client
+          .request("media.call.transcript", {
+            callSessionId: this.callSessionId,
+            text,
+            isFinal: false,
+            lang,
+          })
+          .catch(() => {});
+      },
+      onFinal: (text, lang, confidence) => {
+        if (!this.callSessionId || this.closed) return;
+        void this.client
+          .request("media.call.transcript", {
+            callSessionId: this.callSessionId,
+            text,
+            isFinal: true,
+            lang,
+            confidence,
+          })
+          .catch(() => {});
+      },
+      onError: (err) => {
+        // Keep the call alive on ASR failure — VAD-driven endTurn will fall
+        // back to media.call.control { turn.end } via the audio-chunk path.
+        this.asr?.stop();
+        this.asr = null;
+        this.callbacks.onTranscript?.({
+          role: "user",
+          text: `[asr error: ${err}; falling back to server STT]`,
+          final: false,
+        });
+      },
+    });
+    this.asr = asr;
+    asr.start();
   }
 
   private startVad(stream: MediaStream): void {
@@ -214,6 +270,8 @@ export class MediaCallSession {
     this.unsubscribe = null;
     this.vad?.stop();
     this.vad = null;
+    this.asr?.stop();
+    this.asr = null;
     this.capture?.stop();
     this.capture = null;
     this.player?.close();
