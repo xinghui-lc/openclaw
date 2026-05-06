@@ -163,19 +163,30 @@ export class BrowserAsr {
   }
 
   stop(): void {
+    // Order matters: clear handlers FIRST so the in-flight onend (which
+    // would otherwise schedule a 200ms restart) is a no-op, then abort()
+    // for immediate teardown (stop() is graceful and lets the recognizer
+    // finalize, which keeps the mic indicator on for several seconds and
+    // can collide with a fresh BrowserAsr instance the user opens after
+    // toggling the call off and back on).
     this.running = false;
-    if (!this.rec) return;
-    try {
-      this.rec.stop();
-    } catch {
-      // no-op
-    }
-    this.rec.onresult = null;
-    this.rec.onerror = null;
-    this.rec.onend = null;
+    const rec = this.rec;
     this.rec = null;
     this.accumulatedFinal = "";
     this.latestInterim = "";
+    if (!rec) return;
+    rec.onresult = null;
+    rec.onerror = null;
+    rec.onend = null;
+    try {
+      rec.abort();
+    } catch {
+      try {
+        rec.stop();
+      } catch {
+        // no-op
+      }
+    }
   }
 
   private handleResult(ev: SpeechRecognitionEventLike): void {

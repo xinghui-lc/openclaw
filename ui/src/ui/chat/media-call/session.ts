@@ -2,6 +2,7 @@ import type { GatewayBrowserClient, GatewayEventFrame } from "../../gateway.ts";
 import { BrowserAsr, isBrowserAsrSupported } from "./asr-browser.ts";
 import { AudioPlayer } from "./audio-player.ts";
 import { CaptureManager } from "./capture-manager.ts";
+import { BrowserTts, isBrowserTtsSupported } from "./tts-browser.ts";
 import type {
   MediaCallCallbacks,
   MediaCallServerEvent,
@@ -42,8 +43,13 @@ export class MediaCallSession {
   private player: AudioPlayer | null = null;
   private vad: VoiceActivityDetector | null = null;
   private asr: BrowserAsr | null = null;
+  private tts: BrowserTts | null = null;
+  /** Track each agent run we've already spoken so we don't double-speak when
+   * delta and final events both carry the same accumulated text. */
+  private spokenLenByRun: Map<string, number> = new Map();
   private callSessionId: string | null = null;
   private unsubscribe: (() => void) | null = null;
+  private chatUnsubscribe: (() => void) | null = null;
   private status: MediaCallStatus = "idle";
   private closed = false;
   private audioSeq = 0;
@@ -130,6 +136,7 @@ export class MediaCallSession {
       });
       this.startVad(stream);
       this.startAsr();
+      this.startTts();
     } catch (err) {
       this.setStatus("error", err instanceof Error ? err.message : String(err));
       this.cleanupLocalResources();
@@ -271,6 +278,67 @@ export class MediaCallSession {
     asr.start();
   }
 
+  private startTts(): void {
+    if (this.tts || !isBrowserTtsSupported()) {
+      return;
+    }
+    const tts = new BrowserTts({
+      onPlayStart: () => {
+        // Mute mic capture while the agent is speaking so the recognizer
+        // doesn't pick up the synthesized voice as the user's next turn.
+        if (this.muteDuringPlayback) {
+          this.capture?.setMuted(true);
+          this.vad?.setMuted(true);
+        }
+      },
+      onPlayEnd: () => {
+        if (!this.muteDuringPlayback) return;
+        if (this.capture && !this.capture.isMuted()) return;
+        this.capture?.setMuted(false);
+        this.vad?.setMuted(false);
+      },
+    });
+    this.tts = tts;
+    // Subscribe to the regular chat broadcast so any agent reply for THIS
+    // session — whether triggered by typed chat.send or by our own ASR
+    // bridge — gets spoken aloud in the call.
+    this.chatUnsubscribe = this.client.addEventListener((evt) => {
+      if (evt.event !== "chat") return;
+      const payload = evt.payload as
+        | undefined
+        | {
+            sessionKey?: string;
+            runId?: string;
+            state?: string;
+            message?: { role?: string; content?: Array<{ type?: string; text?: string }> };
+          };
+      if (!payload || payload.sessionKey !== this.sessionKey) return;
+      if (payload.message?.role !== "assistant") return;
+      const text =
+        payload.message.content?.map((b) => (b?.type === "text" ? (b.text ?? "") : "")).join("") ??
+        "";
+      if (!text) return;
+      const runId = payload.runId ?? "";
+      const already = this.spokenLenByRun.get(runId) ?? 0;
+      // Server emits cumulative text per run (delta carries the running
+      // assistant text up to that point). Only speak the new tail.
+      if (text.length <= already) {
+        if (payload.state === "final") {
+          this.spokenLenByRun.delete(runId);
+          tts.flush();
+        }
+        return;
+      }
+      const tail = text.slice(already);
+      this.spokenLenByRun.set(runId, text.length);
+      tts.speak(tail);
+      if (payload.state === "final") {
+        this.spokenLenByRun.delete(runId);
+        tts.flush();
+      }
+    });
+  }
+
   private startVad(stream: MediaStream): void {
     if (this.vad) {
       return;
@@ -300,18 +368,35 @@ export class MediaCallSession {
   }
 
   private cleanupLocalResources(): void {
+    // Order matters:
+    //   1. unsubscribe from gateway events first so any late events arriving
+    //      after we tear down don't fire callbacks against destroyed state
+    //   2. stop ASR before VAD so the recognizer doesn't try to re-grab the
+    //      mic via auto-restart while VAD is closing the AudioContext
+    //   3. stop VAD (closes its AudioContext, releases the source node)
+    //   4. stop capture last among consumers — this releases all MediaStream
+    //      tracks (mic + camera), which finally turns off the browser tab's
+    //      record indicator
+    //   5. close player, then notify UI to drop the local stream reference.
+    //      onLocalStream(null) MUST come after capture.stop so the <video>
+    //      element doesn't briefly hold a stale stream.
     this.unsubscribe?.();
     this.unsubscribe = null;
-    this.vad?.stop();
-    this.vad = null;
+    this.chatUnsubscribe?.();
+    this.chatUnsubscribe = null;
+    this.tts?.cancel();
+    this.tts = null;
+    this.spokenLenByRun.clear();
     this.asr?.stop();
     this.asr = null;
+    this.vad?.stop();
+    this.vad = null;
     this.capture?.stop();
     this.capture = null;
     this.player?.close();
     this.player = null;
-    this.callbacks.onLocalStream?.(null);
     this.turnPending = false;
+    this.callbacks.onLocalStream?.(null);
   }
 
   private async sendAudioChunk(blob: Blob): Promise<void> {
