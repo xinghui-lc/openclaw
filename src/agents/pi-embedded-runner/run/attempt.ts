@@ -582,6 +582,9 @@ function collectAttemptExplicitToolAllowlistSources(params: {
 export async function runEmbeddedAttempt(
   params: EmbeddedRunAttemptParams,
 ): Promise<EmbeddedRunAttemptResult> {
+  const __aT0 = Date.now();
+  const __at = (s: string) => console.error(`[a-trace] ${s} elapsed=${Date.now() - __aT0}ms`);
+  __at("entry");
   const resolvedWorkspace = resolveUserPath(params.workspaceDir);
   const runAbortController = new AbortController();
   configureEmbeddedAttemptHttpRuntime({ timeoutMs: params.timeoutMs });
@@ -1225,6 +1228,7 @@ export async function runEmbeddedAttempt(
     // Keep the session lock scoped to transcript/session mutations. Cold plugin
     // and tool setup can be slow, and holding the lock there blocks CLI fallback
     // from taking over the same session when a gateway run stalls before model I/O.
+    __at("before-acquireSessionWriteLock");
     const sessionLock = await acquireSessionWriteLock({
       sessionFile: params.sessionFile,
       maxHoldMs: resolveSessionLockMaxHoldFromTimeout({
@@ -1415,6 +1419,7 @@ export async function runEmbeddedAttempt(
         collectRegisteredToolNames(allCustomTools),
       );
 
+      __at("before-createEmbeddedAgentSession");
       const createdSession = await createEmbeddedAgentSessionWithResourceLoader<
         Awaited<ReturnType<typeof createAgentSession>>
       >({
@@ -2719,7 +2724,9 @@ export async function runEmbeddedAttempt(
               inFlightPrompt: promptSubmission.prompt,
             });
             if (promptSubmission.runtimeOnly) {
+              __at("before-activeSession.prompt(runtimeOnly)");
               await abortable(activeSession.prompt(promptSubmission.prompt));
+              __at("after-activeSession.prompt(runtimeOnly)");
             } else {
               const runtimeContext = promptSubmission.runtimeContext?.trim();
               const runtimeSystemPrompt = runtimeContext
@@ -2740,11 +2747,15 @@ export async function runEmbeddedAttempt(
                 // Only pass images option if there are actually images to pass
                 // This avoids potential issues with models that don't expect the images parameter
                 if (imageResult.images.length > 0) {
+                  __at("before-activeSession.prompt(withImages)");
                   await abortable(
                     activeSession.prompt(promptSubmission.prompt, { images: imageResult.images }),
                   );
+                  __at("after-activeSession.prompt(withImages)");
                 } else {
+                  __at("before-activeSession.prompt(text)");
                   await abortable(activeSession.prompt(promptSubmission.prompt));
+                  __at("after-activeSession.prompt(text)");
                 }
               } finally {
                 if (runtimeSystemPrompt) {
