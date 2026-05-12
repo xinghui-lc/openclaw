@@ -1,11 +1,13 @@
+import type { BuiltInModelSuppressionPredicate } from "../plugins/manifest-model-suppression.js";
 import {
-  buildBuiltInModelSuppressionPredicate as buildBuiltInModelSuppressionPredicateImpl,
-  type BuiltInModelSuppressionPredicate,
-} from "../plugins/manifest-model-suppression.js";
-import { shouldSuppressBuiltInModel as shouldSuppressBuiltInModelImpl } from "./model-suppression.js";
+  buildShouldSuppressBuiltInModel as buildShouldSuppressBuiltInModelImpl,
+  shouldSuppressBuiltInModel as shouldSuppressBuiltInModelImpl,
+} from "./model-suppression.js";
 
 type ShouldSuppressBuiltInModel =
   typeof import("./model-suppression.js").shouldSuppressBuiltInModel;
+type BuildShouldSuppressBuiltInModel =
+  typeof import("./model-suppression.js").buildShouldSuppressBuiltInModel;
 
 export function shouldSuppressBuiltInModel(
   ...args: Parameters<ShouldSuppressBuiltInModel>
@@ -16,7 +18,13 @@ export function shouldSuppressBuiltInModel(
 export type { BuiltInModelSuppressionPredicate };
 
 export function buildBuiltInModelSuppressionPredicate(
-  ...args: Parameters<typeof buildBuiltInModelSuppressionPredicateImpl>
-): ReturnType<typeof buildBuiltInModelSuppressionPredicateImpl> {
-  return buildBuiltInModelSuppressionPredicateImpl(...args);
+  ...args: Parameters<BuildShouldSuppressBuiltInModel>
+): ReturnType<BuildShouldSuppressBuiltInModel> {
+  return buildShouldSuppressBuiltInModelImpl(...args);
+}
+
+export function buildShouldSuppressBuiltInModel(
+  ...args: Parameters<BuildShouldSuppressBuiltInModel>
+): ReturnType<BuildShouldSuppressBuiltInModel> {
+  return buildShouldSuppressBuiltInModelImpl(...args);
 }

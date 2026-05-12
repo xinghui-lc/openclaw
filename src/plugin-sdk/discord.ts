@@ -1,7 +1,11 @@
+/**
+ * @deprecated Public SDK subpath has no bundled extension production imports.
+ * Use generic channel SDK subpaths or plugin-local API barrels instead.
+ */
+
 import type {
   ChannelAccountSnapshot,
   ChannelGroupContext,
-  ChannelMessageActionAdapter,
   ChannelStatusIssue,
 } from "./channel-contract.js";
 import type { ChannelPlugin } from "./channel-core.js";
@@ -12,6 +16,10 @@ import {
 } from "./facade-loader.js";
 import { getRuntimeConfig, getRuntimeConfigSnapshot } from "./runtime-config-snapshot.js";
 
+/**
+ * @deprecated Compatibility facade for the `openclaw/plugin-sdk/discord` subpath.
+ * New channel plugins should use generic channel SDK subpaths.
+ */
 export type { ChannelMessageActionAdapter, ChannelMessageActionName } from "./channel-contract.js";
 export type { ChannelPlugin } from "./channel-core.js";
 export type { OpenClawConfig } from "./config-types.js";
