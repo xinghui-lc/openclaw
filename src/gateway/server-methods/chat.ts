@@ -8,6 +8,13 @@ import { ensureSandboxWorkspaceForSession } from "../../agents/sandbox/context.j
 import { resolveAgentTimeoutMs } from "../../agents/timeout.js";
 import { dispatchInboundMessage } from "../../auto-reply/dispatch.js";
 import type { ReplyPayload } from "../../auto-reply/reply-payload.js";
+import {
+  finishReplyTiming,
+  markReplyTiming,
+  recordReplyTimingModel,
+  runWithReplyRunId,
+  startReplyTiming,
+} from "../../auto-reply/reply-timing.js";
 import { createReplyDispatcher } from "../../auto-reply/reply/reply-dispatcher.js";
 import { stageSandboxMedia } from "../../auto-reply/reply/stage-sandbox-media.js";
 import type { MsgContext, TemplateContext } from "../../auto-reply/templating.js";
@@ -1592,6 +1599,8 @@ function broadcastChatFinal(params: {
   params.context.broadcast("chat", payload);
   params.context.nodeSendToSession(params.sessionKey, "chat", payload);
   params.context.agentRunSeq.delete(params.runId);
+  markReplyTiming(params.runId, "delivered");
+  finishReplyTiming(params.runId, "ok");
 }
 
 function isBtwReplyPayload(payload: ReplyPayload | undefined): payload is ReplyPayload & {
@@ -1638,6 +1647,7 @@ function broadcastChatError(params: {
   params.context.broadcast("chat", payload);
   params.context.nodeSendToSession(params.sessionKey, "chat", payload);
   params.context.agentRunSeq.delete(params.runId);
+  finishReplyTiming(params.runId, "error");
 }
 
 export const chatHandlers: GatewayRequestHandlers = {
@@ -2056,6 +2066,7 @@ export const chatHandlers: GatewayRequestHandlers = {
         sessionKey,
         clientRunId,
       });
+      startReplyTiming(clientRunId, sessionKey);
       const ackPayload = {
         runId: clientRunId,
         status: "started" as const,
@@ -2140,11 +2151,29 @@ export const chatHandlers: GatewayRequestHandlers = {
         ctx.MediaStaged = true;
       }
 
-      const { onModelSelected, ...replyPipeline } = createChannelReplyPipeline({
+      const { onModelSelected: rawOnModelSelected, ...replyPipeline } = createChannelReplyPipeline({
         cfg,
         agentId,
         channel: INTERNAL_MESSAGE_CHANNEL,
       });
+      const onModelSelected: typeof rawOnModelSelected = rawOnModelSelected
+        ? (modelCtx) => {
+            recordReplyTimingModel(
+              clientRunId,
+              modelCtx.provider,
+              modelCtx.model,
+              modelCtx.thinkLevel,
+            );
+            return rawOnModelSelected(modelCtx);
+          }
+        : (modelCtx) => {
+            recordReplyTimingModel(
+              clientRunId,
+              modelCtx.provider,
+              modelCtx.model,
+              modelCtx.thinkLevel,
+            );
+          };
       const deliveredReplies: Array<{ payload: ReplyPayload; kind: "block" | "final" }> = [];
       let appendedWebchatAgentMedia = false;
       let userTranscriptUpdatePromise: Promise<void> | null = null;
@@ -2318,38 +2347,41 @@ export const chatHandlers: GatewayRequestHandlers = {
       });
 
       let agentRunStarted = false;
-      void dispatchInboundMessage({
-        ctx,
-        cfg,
-        dispatcher,
-        replyOptions: {
-          runId: clientRunId,
-          abortSignal: activeRunAbort.controller.signal,
-          images: parsedImages.length > 0 ? parsedImages : undefined,
-          imageOrder: imageOrder.length > 0 ? imageOrder : undefined,
-          onAgentRunStart: (runId) => {
-            agentRunStarted = true;
-            void emitUserTranscriptUpdate();
-            const connId = typeof client?.connId === "string" ? client.connId : undefined;
-            const wantsToolEvents = hasGatewayClientCap(
-              client?.connect?.caps,
-              GATEWAY_CLIENT_CAPS.TOOL_EVENTS,
-            );
-            if (connId && wantsToolEvents) {
-              context.registerToolEventRecipient(runId, connId);
-              // Register for any other active runs *in the same session* so
-              // late-joining clients (e.g. page refresh mid-response) receive
-              // in-progress tool events without leaking cross-session data.
-              for (const [activeRunId, active] of context.chatAbortControllers) {
-                if (activeRunId !== runId && active.sessionKey === p.sessionKey) {
-                  context.registerToolEventRecipient(activeRunId, connId);
+      markReplyTiming(clientRunId, "dispatch");
+      void runWithReplyRunId(clientRunId, () =>
+        dispatchInboundMessage({
+          ctx,
+          cfg,
+          dispatcher,
+          replyOptions: {
+            runId: clientRunId,
+            abortSignal: activeRunAbort.controller.signal,
+            images: parsedImages.length > 0 ? parsedImages : undefined,
+            imageOrder: imageOrder.length > 0 ? imageOrder : undefined,
+            onAgentRunStart: (runId) => {
+              agentRunStarted = true;
+              void emitUserTranscriptUpdate();
+              const connId = typeof client?.connId === "string" ? client.connId : undefined;
+              const wantsToolEvents = hasGatewayClientCap(
+                client?.connect?.caps,
+                GATEWAY_CLIENT_CAPS.TOOL_EVENTS,
+              );
+              if (connId && wantsToolEvents) {
+                context.registerToolEventRecipient(runId, connId);
+                // Register for any other active runs *in the same session* so
+                // late-joining clients (e.g. page refresh mid-response) receive
+                // in-progress tool events without leaking cross-session data.
+                for (const [activeRunId, active] of context.chatAbortControllers) {
+                  if (activeRunId !== runId && active.sessionKey === p.sessionKey) {
+                    context.registerToolEventRecipient(activeRunId, connId);
+                  }
                 }
               }
-            }
+            },
+            onModelSelected,
           },
-          onModelSelected,
-        },
-      })
+        }),
+      )
         .then(async () => {
           await rewriteUserTranscriptMedia();
           if (!agentRunStarted) {
@@ -2565,10 +2597,12 @@ export const chatHandlers: GatewayRequestHandlers = {
         .finally(() => {
           activeRunAbort.cleanup();
           context.removeChatRun(clientRunId, clientRunId, sessionKey);
+          finishReplyTiming(clientRunId, "ok");
         });
     } catch (err) {
       context.chatAbortControllers.delete(clientRunId);
       context.removeChatRun(clientRunId, clientRunId, sessionKey);
+      finishReplyTiming(clientRunId, "error");
       const error = errorShape(ErrorCodes.UNAVAILABLE, String(err));
       const payload = {
         runId: clientRunId,

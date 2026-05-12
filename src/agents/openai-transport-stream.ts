@@ -19,6 +19,7 @@ import type {
   ResponseInput,
   ResponseInputMessageContentList,
 } from "openai/resources/responses/responses.js";
+import { getReplyRunId, markReplyTiming } from "../auto-reply/reply-timing.js";
 import type { ModelCompatConfig } from "../config/types.models.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import type { ProviderRuntimeModel } from "../plugins/provider-runtime-model.types.js";
@@ -1193,12 +1194,19 @@ export function createOpenAICompletionsTransportStreamFn(): StreamFn {
         if (nextParams !== undefined) {
           params = nextParams as typeof params;
         }
+        const replyRunId = getReplyRunId();
+        console.log(
+          `[reply-timing/debug] openai-completions transport invoked replyRunId=${replyRunId ?? "(none)"} model=${model.provider}/${model.id}`,
+        );
+        markReplyTiming(replyRunId, "providerCall");
         const responseStream = (await client.chat.completions.create(
           params as never,
           buildOpenAISdkRequestOptions(model, options?.signal),
         )) as unknown as AsyncIterable<ChatCompletionChunk>;
+        markReplyTiming(replyRunId, "providerHead");
         stream.push({ type: "start", partial: output as never });
         await processOpenAICompletionsStream(responseStream, output, model, stream);
+        markReplyTiming(replyRunId, "providerDone");
         if (options?.signal?.aborted) {
           throw new Error("Request was aborted");
         }
@@ -1339,7 +1347,12 @@ async function processOpenAICompletionsStream(
     flushPendingPostToolCallDeltas();
     appendTextDeltaInternal(text);
   };
+  let firstChunkMarked = false;
   for await (const rawChunk of responseStream as AsyncIterable<unknown>) {
+    if (!firstChunkMarked) {
+      firstChunkMarked = true;
+      markReplyTiming(getReplyRunId(), "providerFirstChunk");
+    }
     if (!rawChunk || typeof rawChunk !== "object") {
       continue;
     }

@@ -29,6 +29,7 @@ import { isReasoningTagProvider } from "../../utils/provider-utils.js";
 import { hasControlCommand } from "../command-detection.js";
 import { resolveEnvelopeFormatOptions } from "../envelope.js";
 import { HEARTBEAT_TRANSCRIPT_PROMPT } from "../heartbeat.js";
+import { markReplyTiming } from "../reply-timing.js";
 import type { MsgContext, TemplateContext } from "../templating.js";
 import {
   type ElevatedLevel,
@@ -237,6 +238,7 @@ type RunPreparedReplyParams = {
 export async function runPreparedReply(
   params: RunPreparedReplyParams,
 ): Promise<ReplyPayload | ReplyPayload[] | undefined> {
+  markReplyTiming(params.opts?.runId, "prepared");
   const {
     ctx,
     sessionCtx,

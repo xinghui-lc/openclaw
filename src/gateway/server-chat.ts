@@ -1,4 +1,5 @@
 import { DEFAULT_HEARTBEAT_ACK_MAX_CHARS, stripHeartbeatToken } from "../auto-reply/heartbeat.js";
+import { finishReplyTiming, markReplyTiming } from "../auto-reply/reply-timing.js";
 import { normalizeVerboseLevel } from "../auto-reply/thinking.js";
 import { getRuntimeConfig } from "../config/io.js";
 import { type AgentEventPayload, getAgentRunContext } from "../infra/agent-events.js";
@@ -644,6 +645,7 @@ export function createAgentEventHandler({
     text: string,
     delta?: unknown,
   ) => {
+    markReplyTiming(clientRunId, "ttft");
     const cleaned = normalizeLiveAssistantEventText({ text, delta });
     const previousRawText = chatRunState.rawBuffers.get(clientRunId) ?? "";
     const mergedRawText = resolveMergedAssistantText({
@@ -758,6 +760,8 @@ export function createAgentEventHandler({
     stopReason?: string,
     errorKind?: ErrorKind,
   ) => {
+    markReplyTiming(clientRunId, "delivered");
+    finishReplyTiming(clientRunId, jobState === "done" ? "ok" : "error");
     const { text, shouldSuppressSilent } = resolveBufferedChatTextState(clientRunId, sourceRunId, {
       suppressLeadFragments: false,
     });
