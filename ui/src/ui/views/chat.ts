@@ -195,6 +195,7 @@ function renderRealtimeTalkOptions(props: ChatProps) {
           <option value="">Auto</option>
           <option value="openai">OpenAI</option>
           <option value="google">Google</option>
+          <option value="volcengine">Volcengine (Doubao)</option>
         </select>
       </label>
       <label>
