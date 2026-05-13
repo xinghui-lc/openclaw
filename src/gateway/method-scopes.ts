@@ -157,6 +157,7 @@ const METHOD_SCOPE_GROUPS: Record<OperatorScope, readonly string[]> = {
     "media.call.stop",
     "talk.client.create",
     "talk.client.toolCall",
+    "talk.describeView",
     "talk.session.create",
     "talk.session.join",
     "talk.session.appendAudio",

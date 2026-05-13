@@ -1,12 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { OpenClawConfig } from "../config/types.js";
 import type { RealtimeVoiceProviderPlugin } from "../plugins/types.js";
+import {
+  REALTIME_VOICE_DESCRIBE_VIEW_TOOL_NAME,
+  describeJpegWithOpenAIVision,
+} from "../talk/describe-view-tool.js";
 import { recordTalkObservabilityEvent } from "../talk/observability.js";
 import {
   REALTIME_VOICE_AUDIO_FORMAT_PCM16_24KHZ,
   type RealtimeVoiceBrowserAudioContract,
   type RealtimeVoiceProviderConfig,
   type RealtimeVoiceTool,
+  type RealtimeVoiceToolCallEvent,
   type RealtimeVoiceToolResultOptions,
 } from "../talk/provider-types.js";
 import {
@@ -20,6 +25,7 @@ import {
   createTalkSessionController,
 } from "../talk/talk-session-controller.js";
 import { abortChatRunById } from "./chat-abort.js";
+import { pickLatestFrameForConn } from "./media-call/relay.js";
 import type { GatewayRequestContext } from "./server-methods/shared-types.js";
 import { forgetUnifiedTalkSession } from "./talk-session-registry.js";
 
@@ -182,6 +188,48 @@ export function createTalkRealtimeRelaySession(
       ...event,
       ...(talkEvent ? { talkEvent: talk.emit(talkEvent) } : {}),
     });
+  let bridgeRef: RealtimeVoiceBridgeSession | null = null;
+  const handleDescribeViewToolCall = async (
+    toolCall: RealtimeVoiceToolCallEvent,
+  ): Promise<void> => {
+    if (!bridgeRef) {
+      return;
+    }
+    const submit = (result: unknown) => bridgeRef?.submitToolResult(toolCall.callId, result);
+    const focusRaw =
+      typeof toolCall.args === "object" && toolCall.args !== null
+        ? (toolCall.args as { focus?: unknown }).focus
+        : undefined;
+    const focusHint =
+      typeof focusRaw === "string" && focusRaw.trim().length > 0 ? focusRaw.trim() : undefined;
+    const apiKey =
+      typeof params.providerConfig.apiKey === "string" ? params.providerConfig.apiKey : "";
+    try {
+      if (!apiKey) {
+        submit({
+          status: "error",
+          message: "OpenAI API key is not configured for vision.",
+        });
+        return;
+      }
+      const jpeg = pickLatestFrameForConn(params.connId);
+      if (!jpeg) {
+        submit({
+          status: "no-frame",
+          message:
+            "No recent camera frame is available. The user may have the camera off, or the video stream has not started yet. Ask them to turn on the camera.",
+        });
+        return;
+      }
+      const description = await describeJpegWithOpenAIVision({ jpeg, apiKey, focusHint });
+      submit({ status: "ok", description });
+    } catch (err) {
+      submit({
+        status: "error",
+        message: err instanceof Error ? err.message : "Vision call failed",
+      });
+    }
+  };
   const bridge = createRealtimeVoiceBridgeSession({
     provider: params.provider,
     cfg: params.cfg,
@@ -254,6 +302,10 @@ export function createTalkRealtimeRelaySession(
       );
     },
     onToolCall: (toolCall) => {
+      if (toolCall.name === REALTIME_VOICE_DESCRIBE_VIEW_TOOL_NAME) {
+        void handleDescribeViewToolCall(toolCall);
+        return;
+      }
       const turnId = relay ? ensureRelayTurn(relay) : undefined;
       emit(
         {
@@ -295,6 +347,7 @@ export function createTalkRealtimeRelaySession(
       );
     },
   });
+  bridgeRef = bridge;
   relay = {
     id: relaySessionId,
     connId: params.connId,

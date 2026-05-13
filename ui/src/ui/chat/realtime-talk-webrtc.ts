@@ -7,6 +7,13 @@ import {
   type RealtimeTalkTransportContext,
 } from "./realtime-talk-shared.ts";
 
+const REALTIME_VOICE_DESCRIBE_VIEW_TOOL_NAME = "describe_view";
+
+type DescribeViewResult =
+  | { status: "ok"; description: string }
+  | { status: "no-frame"; message: string }
+  | { status: "error"; message: string };
+
 type RealtimeServerEvent = {
   type?: string;
   item_id?: string;
@@ -236,27 +243,59 @@ export class WebRtcSdpRealtimeTalkTransport implements RealtimeTalkTransport {
     this.toolBuffers.delete(key);
     const name = buffered?.name || event.name || "";
     const callId = buffered?.callId || event.call_id || "";
-    if (name !== REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME || !callId) {
+    if (!callId) {
       return;
     }
+    const rawArgs = buffered?.args || event.arguments || "{}";
     this.emitTalkEvent({
       type: "tool.call",
       callId,
       itemId: key,
-      payload: { name, args: buffered?.args || event.arguments || "{}" },
+      payload: { name, args: rawArgs },
     });
+    if (name === REALTIME_VOICE_DESCRIBE_VIEW_TOOL_NAME) {
+      await this.handleDescribeViewToolCall(callId, rawArgs);
+      return;
+    }
+    if (name !== REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME) {
+      return;
+    }
     const abortController = new AbortController();
     this.consultAbortControllers.add(abortController);
     try {
       await submitRealtimeTalkConsult({
         ctx: this.ctx,
         callId,
-        args: buffered?.args || event.arguments || "{}",
+        args: rawArgs,
         signal: abortController.signal,
         submit: (toolCallId, result) => this.submitToolResult(toolCallId, result),
       });
     } finally {
       this.consultAbortControllers.delete(abortController);
+    }
+  }
+
+  private async handleDescribeViewToolCall(callId: string, rawArgs: string): Promise<void> {
+    let focus: string | undefined;
+    try {
+      const parsed = JSON.parse(rawArgs) as { focus?: unknown };
+      if (typeof parsed.focus === "string" && parsed.focus.trim().length > 0) {
+        focus = parsed.focus.trim();
+      }
+    } catch {
+      // Tool args may be empty or malformed; treat as no focus.
+    }
+    try {
+      const result = await this.ctx.client.request<DescribeViewResult>(
+        "talk.describeView",
+        focus ? { focus } : {},
+      );
+      this.submitToolResult(callId, result);
+    } catch (err) {
+      this.submitToolResult(callId, {
+        status: "error",
+        message: err instanceof Error ? err.message : "describe_view RPC failed",
+      });
     }
   }
 

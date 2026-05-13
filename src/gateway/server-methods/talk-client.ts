@@ -9,7 +9,12 @@ import {
   REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
   buildRealtimeVoiceAgentConsultChatMessage,
 } from "../../talk/agent-consult-tool.js";
+import {
+  REALTIME_VOICE_DESCRIBE_VIEW_TOOL,
+  describeJpegWithOpenAIVision,
+} from "../../talk/describe-view-tool.js";
 import { resolveConfiguredRealtimeVoiceProvider } from "../../talk/provider-resolver.js";
+import { pickLatestFrameForConn } from "../media-call/relay.js";
 import {
   ErrorCodes,
   errorShape,
@@ -194,7 +199,7 @@ export const talkClientHandlers: GatewayRequestHandlers = {
           cfg: runtimeConfig,
           providerConfig: resolution.providerConfig,
           instructions: buildRealtimeInstructions(realtimeConfig.instructions),
-          tools: [REALTIME_VOICE_AGENT_CONSULT_TOOL],
+          tools: [REALTIME_VOICE_AGENT_CONSULT_TOOL, REALTIME_VOICE_DESCRIBE_VIEW_TOOL],
           ...launchOptions,
         });
         if (
@@ -270,5 +275,68 @@ export const talkClientHandlers: GatewayRequestHandlers = {
       },
       undefined,
     );
+  },
+  "talk.describeView": async ({ params, respond, client, context }) => {
+    const connId = client?.connId;
+    if (!connId) {
+      respond(
+        false,
+        undefined,
+        errorShape(ErrorCodes.UNAVAILABLE, "talk.describeView requires a connected client"),
+      );
+      return;
+    }
+    const focusRaw =
+      typeof params === "object" && params !== null
+        ? (params as { focus?: unknown }).focus
+        : undefined;
+    const focusHint =
+      typeof focusRaw === "string" && focusRaw.trim().length > 0 ? focusRaw.trim() : undefined;
+    try {
+      const cfg = context.getRuntimeConfig();
+      const realtimeProviders = (cfg as { talk?: { realtime?: { providers?: unknown } } })?.talk
+        ?.realtime?.providers;
+      const openaiCfg =
+        realtimeProviders && typeof realtimeProviders === "object"
+          ? (realtimeProviders as Record<string, unknown>).openai
+          : undefined;
+      const rawApiKey =
+        openaiCfg && typeof openaiCfg === "object"
+          ? (openaiCfg as Record<string, unknown>).apiKey
+          : undefined;
+      const apiKey = typeof rawApiKey === "string" ? rawApiKey : "";
+      if (!apiKey) {
+        respond(
+          true,
+          { status: "error", message: "OpenAI API key not configured for vision." },
+          undefined,
+        );
+        return;
+      }
+      const jpeg = pickLatestFrameForConn(connId);
+      if (!jpeg) {
+        respond(
+          true,
+          {
+            status: "no-frame",
+            message:
+              "No recent camera frame available. The user may have the camera off, or the video stream has not started yet.",
+          },
+          undefined,
+        );
+        return;
+      }
+      const description = await describeJpegWithOpenAIVision({ jpeg, apiKey, focusHint });
+      respond(true, { status: "ok", description }, undefined);
+    } catch (err) {
+      respond(
+        true,
+        {
+          status: "error",
+          message: err instanceof Error ? err.message : "Vision call failed",
+        },
+        undefined,
+      );
+    }
   },
 };

@@ -204,6 +204,16 @@ export function ingestAudio(params: {
   });
 }
 
+export function pickLatestFrameForConn(connId: string): Buffer | null {
+  for (const session of sessions.values()) {
+    if (session.connId === connId && !session.closed) {
+      const picked = session.sampler.pickLatest({ maxAgeMs: 3000 });
+      return picked ? picked.jpeg : null;
+    }
+  }
+  return null;
+}
+
 export function ingestVideo(params: {
   callSessionId: string;
   connId: string;

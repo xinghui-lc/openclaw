@@ -1076,6 +1076,8 @@ export class OpenClawApp extends LitElement {
     }
   }
 
+  private mediaCallAutoStartedTalk = false;
+
   async toggleMediaCall() {
     if (this.mediaCallSession) {
       this.mediaCallSession.stop();
@@ -1085,12 +1087,24 @@ export class OpenClawApp extends LitElement {
       this.mediaCallDetail = null;
       this.mediaCallTranscript = null;
       this.mediaCallLocalStream = null;
+      if (this.mediaCallAutoStartedTalk && this.realtimeTalkSession) {
+        this.realtimeTalkSession.stop();
+        this.realtimeTalkSession = null;
+        this.realtimeTalkActive = false;
+        this.realtimeTalkStatus = "idle";
+        this.realtimeTalkDetail = null;
+        this.realtimeTalkTranscript = null;
+      }
+      this.mediaCallAutoStartedTalk = false;
       return;
     }
     if (!this.client || !this.connected) {
       this.lastError = "Gateway not connected";
       return;
     }
+    const shouldAutoStartTalk = !this.realtimeTalkActive && !this.realtimeTalkSession;
+    this.mediaCallAutoStartedTalk = shouldAutoStartTalk;
+    const talkPromise = shouldAutoStartTalk ? this.toggleRealtimeTalk() : Promise.resolve();
     this.mediaCallActive = true;
     this.mediaCallStatus = "connecting";
     this.mediaCallDetail = null;
@@ -1112,7 +1126,7 @@ export class OpenClawApp extends LitElement {
     });
     this.mediaCallSession = session;
     try {
-      await session.start();
+      await Promise.all([session.start(), talkPromise]);
     } catch (error) {
       session.stop();
       if (this.mediaCallSession === session) {
@@ -1123,6 +1137,15 @@ export class OpenClawApp extends LitElement {
       this.mediaCallDetail = error instanceof Error ? error.message : String(error);
       this.mediaCallLocalStream = null;
       this.lastError = this.mediaCallDetail;
+      if (this.mediaCallAutoStartedTalk && this.realtimeTalkSession) {
+        this.realtimeTalkSession.stop();
+        this.realtimeTalkSession = null;
+        this.realtimeTalkActive = false;
+        this.realtimeTalkStatus = "idle";
+        this.realtimeTalkDetail = null;
+        this.realtimeTalkTranscript = null;
+      }
+      this.mediaCallAutoStartedTalk = false;
     }
   }
 
