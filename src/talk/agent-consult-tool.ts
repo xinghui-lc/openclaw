@@ -16,6 +16,7 @@ export type RealtimeVoiceAgentConsultArgs = {
   question: string;
   context?: string;
   responseStyle?: string;
+  attachCurrentView?: boolean;
 };
 export type RealtimeVoiceAgentConsultTranscriptEntry = {
   role: "user" | "assistant";
@@ -26,7 +27,7 @@ export const REALTIME_VOICE_AGENT_CONSULT_TOOL: RealtimeVoiceTool = {
   type: "function",
   name: REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
   description:
-    "Delegate the caller's request to the configured OpenClaw agent for normal tool-backed work, context, memory, or reasoning before speaking.",
+    'Delegate the caller\'s request to the configured OpenClaw agent for normal tool-backed work, context, memory, or reasoning before speaking. Set attachCurrentView=true when the user is in a video call AND their question references what they are showing on camera (e.g. "analyze this", "what\'s wrong with this code", "help me debug this screen", "summarize what I\'m pointing at"). For a simple description like "what is this", prefer describe_view instead.',
   parameters: {
     type: "object",
     properties: {
@@ -41,6 +42,11 @@ export const REALTIME_VOICE_AGENT_CONSULT_TOOL: RealtimeVoiceTool = {
       responseStyle: {
         type: "string",
         description: "Optional style hint for the spoken answer.",
+      },
+      attachCurrentView: {
+        type: "boolean",
+        description:
+          "If true, the latest camera frame from the live video call is captured and attached to the agent turn so the agent can reason over the image. Only set when the user's question relies on what is currently visible.",
       },
     },
     required: ["question"],
@@ -149,6 +155,7 @@ export function parseRealtimeVoiceAgentConsultArgs(args: unknown): RealtimeVoice
     question,
     context: readConsultStringArg(args, "context"),
     responseStyle: readConsultStringArg(args, "responseStyle"),
+    ...(readConsultBoolArg(args, "attachCurrentView") === true ? { attachCurrentView: true } : {}),
   };
 }
 
@@ -216,4 +223,24 @@ function readConsultStringArg(args: unknown, key: string): string | undefined {
     return undefined;
   }
   return normalizeOptionalString((args as Record<string, unknown>)[key]);
+}
+
+function readConsultBoolArg(args: unknown, key: string): boolean | undefined {
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    return undefined;
+  }
+  const value = (args as Record<string, unknown>)[key];
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1" || normalized === "yes") {
+      return true;
+    }
+    if (normalized === "false" || normalized === "0" || normalized === "no") {
+      return false;
+    }
+  }
+  return undefined;
 }

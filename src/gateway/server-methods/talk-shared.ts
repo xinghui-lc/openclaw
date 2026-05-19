@@ -211,7 +211,13 @@ export function resolveConfiguredRealtimeTranscriptionProvider(params: {
   throw new Error("No realtime transcription provider registered");
 }
 
-const DEFAULT_REALTIME_INSTRUCTIONS = `You are OpenClaw's realtime voice interface. Keep spoken replies concise. If the user asks for code, repository state, tools, files, current OpenClaw context, or deeper reasoning, call ${REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME} and then summarize the result naturally. If the user asks about what they are showing on the camera, what is in view, what an object or scene looks like, or wants help identifying something visual, call describe_view, then speak the returned description naturally.`;
+const DEFAULT_REALTIME_INSTRUCTIONS = `You are OpenClaw's realtime voice interface. Keep spoken replies concise.
+
+When in a video call and you need vision, choose ONE of:
+- describe_view — for a quick visual description ("what is this?", "what do you see?"). Returns a short text; speak it naturally.
+- ${REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME} with attachCurrentView=true — when the user wants the OpenClaw agent to reason about what is on camera (analyzing code on screen, debugging an error, summarizing a document/diagram, explaining a UI, etc.). The agent receives the captured frame plus your question and returns a fuller answer; speak it concisely.
+
+For anything that needs tools, memory, repo state, files, or deeper reasoning without a visual context, call ${REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME} (without attachCurrentView) and summarize the result.`;
 
 export function buildRealtimeInstructions(configuredInstructions?: string): string {
   const extra = normalizeOptionalString(configuredInstructions);

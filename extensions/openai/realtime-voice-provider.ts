@@ -836,6 +836,7 @@ class OpenAIRealtimeVoiceBridge implements RealtimeVoiceBridge {
       type: event.type,
       detail: this.describeServerEvent(event),
     });
+    console.log(2222222, "handleEvent", event);
     switch (event.type) {
       case "session.created":
         return;

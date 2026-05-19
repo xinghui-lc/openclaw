@@ -8,6 +8,7 @@ import {
   REALTIME_VOICE_AGENT_CONSULT_TOOL,
   REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
   buildRealtimeVoiceAgentConsultChatMessage,
+  parseRealtimeVoiceAgentConsultArgs,
 } from "../../talk/agent-consult-tool.js";
 import {
   REALTIME_VOICE_DESCRIBE_VIEW_TOOL,
@@ -35,6 +36,33 @@ import {
 } from "./talk-shared.js";
 import type { GatewayRequestHandlers } from "./types.js";
 
+type RealtimeViewAttachment = {
+  type: "image";
+  mimeType: "image/jpeg";
+  fileName: string;
+  content: string;
+};
+
+function buildCurrentViewAttachment(
+  connId: string | undefined,
+): RealtimeViewAttachment[] | undefined {
+  if (!connId) {
+    return undefined;
+  }
+  const jpeg = pickLatestFrameForConn(connId);
+  if (!jpeg) {
+    return undefined;
+  }
+  return [
+    {
+      type: "image",
+      mimeType: "image/jpeg",
+      fileName: `talk-view-${Date.now()}.jpg`,
+      content: jpeg.toString("base64"),
+    },
+  ];
+}
+
 async function startRealtimeToolCallAgentConsult(params: {
   sessionKey: string;
   callId: string;
@@ -46,13 +74,16 @@ async function startRealtimeToolCallAgentConsult(params: {
   { ok: true; runId: string; idempotencyKey: string } | { ok: false; error: ErrorShape }
 > {
   let message: string;
+  let attachCurrentView = false;
   try {
     message = buildRealtimeVoiceAgentConsultChatMessage(params.args);
+    attachCurrentView = parseRealtimeVoiceAgentConsultArgs(params.args).attachCurrentView === true;
   } catch (err) {
     return { ok: false, error: errorShape(ErrorCodes.INVALID_REQUEST, formatForLog(err)) };
   }
   const idempotencyKey = `talk-${params.callId}-${randomUUID()}`;
   const normalizedTalk = normalizeTalkSection(params.request.context.getRuntimeConfig().talk);
+  const attachments = attachCurrentView ? buildCurrentViewAttachment(params.connId) : undefined;
   let chatResponse: { ok: true; result: unknown } | { ok: false; error: ErrorShape } | undefined;
   await chatHandlers["chat.send"]({
     ...params.request,
@@ -65,6 +96,7 @@ async function startRealtimeToolCallAgentConsult(params: {
       sessionKey: params.sessionKey,
       message,
       idempotencyKey,
+      ...(attachments ? { attachments } : {}),
       ...(normalizedTalk?.consultThinkingLevel
         ? { thinking: normalizedTalk.consultThinkingLevel }
         : {}),
